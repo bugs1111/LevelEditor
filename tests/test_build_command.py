@@ -8,10 +8,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
 MAC_EXECUTABLE = "Level Editor.app/Contents/MacOS/level-editor"
+PORTABLE = "level-editor/"
 
 
 class BuildCommandTests(unittest.TestCase):
@@ -63,7 +65,9 @@ if target:
     folder /= target.removesuffix('.2.28')
 folder /= 'release' if '--release' in args else 'debug'
 folder.mkdir(parents=True, exist_ok=True)
-(folder / ('level-editor.exe' if target and 'windows' in target else 'level-editor')).write_bytes(b'compiled executable')
+binary = folder / ('level-editor.exe' if target and 'windows' in target else 'level-editor')
+binary.write_bytes(b'compiled executable')
+binary.chmod(0o755)
 ''')
         cargo.chmod(0o755)
         rustup = self.tools / "rustup"
@@ -111,6 +115,13 @@ else:
         return subprocess.run(["just", "build", *args], cwd=self.root, env=self.env,
                               text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
+    def archive(self, platform, arch, mode):
+        prefix = f"{platform}-{arch}-{mode}-"
+        archives = list((self.root / "dist").glob(f"{prefix}*.zip"))
+        self.assertEqual(len(archives), 1, archives)
+        self.assertRegex(archives[0].name.removeprefix(prefix), r"^\d{8}-\d{6}\.zip$")
+        return archives[0]
+
     def test_defaults_build_all_platforms_in_release_mode(self):
         result = self.run_build()
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -120,8 +131,17 @@ else:
         native = next(call for call in calls if "--target" not in call["args"])
         self.assertIsNone(native["linker"])
         self.assertNotIn("+crt-static", native["rustflags"] or "")
-        for platform, binary in [("mac", MAC_EXECUTABLE), ("win", "level-editor.exe"), ("linux", "level-editor")]:
-            self.assertTrue((self.root / "dist" / platform / "release" / binary).is_file())
+        timestamps = set()
+        for platform, arch, binary in [
+            ("mac", "arm64", MAC_EXECUTABLE), ("win", "x86_64", PORTABLE + "level-editor.exe"),
+            ("linux", "x86_64", PORTABLE + "level-editor"),
+        ]:
+            path = self.archive(platform, arch, "release")
+            timestamps.add(path.stem.split("-", 3)[3])
+            with ZipFile(path) as archive:
+                self.assertIn(binary, archive.namelist())
+        self.assertEqual(len(timestamps), 1)
+        self.assertEqual(len(list((self.root / "dist").iterdir())), 3)
 
     def test_explicit_mac_architectures_have_separate_outputs(self):
         for arch, target in [("arm64", None), ("x86_64", "x86_64-apple-darwin")]:
@@ -134,22 +154,21 @@ else:
                     self.assertEqual(args[args.index("--target") + 1], target)
                 else:
                     self.assertNotIn("--target", args)
-                self.assertTrue((self.root / "dist/mac" / arch / "release" / MAC_EXECUTABLE).is_file())
+                self.assertTrue(self.archive("mac", arch, "release").is_file())
         self.assertEqual((self.root / "installed-targets.txt").read_text(), "x86_64-apple-darwin\n")
 
     def test_all_debug_with_arch_only_changes_mac_selection(self):
         result = self.run_build("-t", "all", "-m", "debug", "-a", "x86_64")
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertTrue((self.root / "dist/mac/x86_64/debug" / MAC_EXECUTABLE).is_file())
-        self.assertTrue((self.root / "dist/win/debug/level-editor.exe").is_file())
-        self.assertTrue((self.root / "dist/linux/debug/level-editor").is_file())
+        for platform in ("mac", "win", "linux"):
+            self.assertTrue(self.archive(platform, "x86_64", "debug").is_file())
 
     def test_native_mac_build_does_not_invoke_rustup(self):
         self.env["BUILD_TEST_NO_RUSTUP"] = "1"
         self.env["BUILD_TEST_HOST"] = "x86_64-apple-darwin"
         result = self.run_build("-t", "mac", "-a", "x86_64", "-m", "debug")
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertTrue((self.root / "dist/mac/x86_64/debug" / MAC_EXECUTABLE).is_file())
+        self.assertTrue(self.archive("mac", "x86_64", "debug").is_file())
         self.assertFalse((self.root / "installed-targets.txt").exists())
 
     def test_all_six_routes_and_portable_resources(self):
@@ -180,27 +199,28 @@ else:
                         for tool, launcher in (("cargo-zigbuild", "cargo-zigbuild"), ("zig", "python-zig")):
                             entry = self.home / ".cargo/bin" / tool
                             self.assertEqual(entry.resolve(strict=True), self.cross / "bin" / launcher)
-                    out = self.root / "dist" / platform / mode
-                    if platform == "mac":
-                        binary = out / MAC_EXECUTABLE
-                        resources = out / "Level Editor.app/Contents/Resources"
-                        prefix = resources
-                        plist = plistlib.loads((resources.parent / "Info.plist").read_bytes())
-                        self.assertEqual(plist["CFBundleName"], "Level Editor")
-                        self.assertEqual(plist["CFBundleExecutable"], binary.name)
-                        self.assertEqual(plist["CFBundleShortVersionString"], "0.42.0")
-                        self.assertEqual(plist["CFBundleIconFile"], "LevelEditor.icns")
-                        self.assertEqual((resources / "LevelEditor.icns").read_bytes(),
-                                         (self.root / "assets/LevelEditor.icns").read_bytes())
-                    else:
-                        binary = out / ("level-editor.exe" if platform == "win" else "level-editor")
-                        resources = out / "resources"
-                        prefix = out
-                    self.assertEqual(binary.read_bytes(), b"compiled executable")
-                    for name in ("assets/icon.png", "examples/original/example.ldtk"):
-                        self.assertEqual((resources / name).read_bytes(), (self.root / name).read_bytes())
-                    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
-                        self.assertEqual((prefix / name).read_bytes(), (self.root / name).read_bytes())
+                    arch = "arm64" if platform == "mac" else "x86_64"
+                    with ZipFile(self.archive(platform, arch, mode)) as archive:
+                        if platform == "mac":
+                            binary = MAC_EXECUTABLE
+                            resources = prefix = "Level Editor.app/Contents/Resources/"
+                            plist = plistlib.loads(archive.read("Level Editor.app/Contents/Info.plist"))
+                            self.assertEqual(plist["CFBundleName"], "Level Editor")
+                            self.assertEqual(plist["CFBundleExecutable"], "level-editor")
+                            self.assertEqual(plist["CFBundleShortVersionString"], "0.42.0")
+                            self.assertEqual(plist["CFBundleIconFile"], "LevelEditor.icns")
+                            self.assertEqual(archive.read(resources + "LevelEditor.icns"),
+                                             (self.root / "assets/LevelEditor.icns").read_bytes())
+                        else:
+                            binary = PORTABLE + ("level-editor.exe" if platform == "win" else "level-editor")
+                            resources = PORTABLE + "resources/"
+                            prefix = PORTABLE
+                        self.assertEqual(archive.read(binary), b"compiled executable")
+                        self.assertEqual((archive.getinfo(binary).external_attr >> 16) & 0o111, 0o111)
+                        for name in ("assets/icon.png", "examples/original/example.ldtk"):
+                            self.assertEqual(archive.read(resources + name), (self.root / name).read_bytes())
+                        for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+                            self.assertEqual(archive.read(prefix + name), (self.root / name).read_bytes())
 
     def test_invalid_arguments_do_not_start_compiler(self):
         for args in [
@@ -218,31 +238,38 @@ else:
         self.assertFalse((self.root / "calls.jsonl").exists())
 
     def test_failure_keeps_previous_output(self):
-        old = self.root / "dist/mac/debug" / MAC_EXECUTABLE
+        old = self.root / "dist/mac-arm64-debug-20200101-120000.zip"
         old.parent.mkdir(parents=True)
         old.write_bytes(b"previous build")
         self.env["BUILD_TEST_EXIT"] = "17"
         result = self.run_build("-t", "mac", "-m", "debug")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(old.read_bytes(), b"previous build")
+        self.assertEqual(list(old.parent.iterdir()), [old])
         self.assertIn("17", result.stdout)
 
-    def test_success_removes_stale_resources(self):
-        stale = self.root / "dist/mac/debug/Level Editor.app/Contents/Resources/old-file"
-        stale.parent.mkdir(parents=True)
-        stale.touch()
+    def test_success_keeps_previous_archive_and_uses_fresh_contents(self):
+        old = self.root / "dist/mac-arm64-debug-20200101-120000.zip"
+        old.parent.mkdir()
+        with ZipFile(old, "w") as archive:
+            archive.writestr("Level Editor.app/Contents/Resources/old-file", b"old")
+        previous = old.read_bytes()
         result = self.run_build("-t", "mac", "-m", "debug")
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertFalse(stale.exists())
+        self.assertEqual(old.read_bytes(), previous)
+        new, = set(old.parent.iterdir()) - {old}
+        with ZipFile(new) as archive:
+            self.assertNotIn("Level Editor.app/Contents/Resources/old-file", archive.namelist())
 
     def test_packaging_failure_keeps_previous_output(self):
-        old = self.root / "dist/mac/debug" / MAC_EXECUTABLE
+        old = self.root / "dist/mac-arm64-debug-20200101-120000.zip"
         old.parent.mkdir(parents=True)
         old.write_bytes(b"previous build")
         (self.root / "LICENSE").unlink()
         result = self.run_build("-t", "mac", "-m", "debug")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(old.read_bytes(), b"previous build")
+        self.assertEqual(list(old.parent.iterdir()), [old])
 
 
 if __name__ == "__main__":

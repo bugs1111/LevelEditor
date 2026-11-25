@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Build a macOS application bundle and portable Windows and Linux programs from a Mac."""
+"""Build ZIPs for macOS, Windows and Linux from a Mac."""
 import argparse
 from contextlib import suppress
+from datetime import datetime
 import fcntl
 import os
 from pathlib import Path
@@ -89,32 +90,26 @@ def build(platform, mode, target, host, cargo, env, output, parser):
 
     name = "level-editor.exe" if platform == "win" else "level-editor"
     binary = build_root / (target if target != host else "") / mode / name
-    product = "Level Editor.app" if platform == "mac" else name
     output.parent.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=f".{mode}-", dir=output.parent))
-    previous = staging / "previous"
-    try:
-        packaged = staging / "output"
-        packaged.mkdir()
+    with tempfile.TemporaryDirectory(prefix=f".{output.stem}-", dir=output.parent) as folder:
+        staging = Path(folder)
+        packaged = staging / ("Level Editor.app" if platform == "mac" else "level-editor")
         if platform == "mac":
             subprocess.run(
-                [ROOT / "scripts/package-macos", binary, packaged / product],
+                [ROOT / "scripts/package-macos", binary, packaged],
                 cwd=ROOT, env=env, check=True, stdout=subprocess.DEVNULL,
             )
         else:
+            packaged.mkdir()
             shutil.copy2(binary, packaged / name)
             shutil.copytree(ROOT / "assets", packaged / "resources/assets")
             shutil.copytree(ROOT / "examples/original", packaged / "resources/examples/original")
             for notice in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
                 shutil.copy2(ROOT / notice, packaged / notice)
-        if output.exists():
-            output.rename(previous)
-        packaged.rename(output)
-    finally:
-        if previous.exists() and not output.exists():
-            previous.rename(output)
-        shutil.rmtree(staging)
-    print(f"Built {target} ({mode}): {output / product}", flush=True)
+        archive = shutil.make_archive(str(staging / "package"), "zip",
+                                      root_dir=staging, base_dir=packaged.name)
+        Path(archive).replace(output)
+    print(f"Built {target} ({mode}): {output}", flush=True)
 
 
 def main():
@@ -140,15 +135,17 @@ def main():
         "linux": "x86_64-unknown-linux-gnu",
     }
     platforms = list(targets) if args.t == "all" else [args.t]
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     cross_targets = [targets[platform] for platform in platforms if targets[platform] != host]
     cross_cargo, cross_env = cross_toolchain(cross_targets, env, parser) if cross_targets else (cargo, env)
     for platform in platforms:
         target = targets[platform]
-        output = ROOT / "dist" / platform
-        if platform == "mac" and args.a:
-            output /= args.a
+        arch = target.split("-", 1)[0]
+        if arch == "aarch64":
+            arch = "arm64"
+        output = ROOT / "dist" / f"{platform}-{arch}-{args.m}-{timestamp}.zip"
         selected_cargo, selected_env = (cargo, env) if target == host else (cross_cargo, cross_env)
-        build(platform, args.m, target, host, selected_cargo, selected_env, output / args.m, parser)
+        build(platform, args.m, target, host, selected_cargo, selected_env, output, parser)
 
 
 if __name__ == "__main__":

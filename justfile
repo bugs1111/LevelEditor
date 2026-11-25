@@ -27,7 +27,7 @@ run *args:
 demo-godot *args:
     exec python3 importer/godot/run_demo.py "$@"
 
-# 在 Mac 上构建便携目录，默认 all / release，-a 可选 Mac 架构
+# 在 Mac 上构建 ZIP 到 dist/，默认 all / release，-a 可选 Mac 架构
 [positional-arguments]
 build *args:
     exec python3 scripts/build.py "$@"

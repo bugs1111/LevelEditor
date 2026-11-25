@@ -33,7 +33,7 @@ scripts/run examples/original/Typical_TopDown_example.ldtk
 
 Linux 的 X11 运行环境还需要 Vulkan 驱动与 `libxkbcommon-x11`；Ubuntu/Debian 对应运行库为 `libvulkan1`、`libxkbcommon-x11-0`。GUI CI 使用独立 Xvfb 显示和 Mesa lavapipe，实际适配器及硬件验收范围见[GUI/GPU 记录](docs/status/gui-platform-acceptance.md)。
 
-在 Mac 上构建便携程序：
+在 Mac 上构建便携 ZIP：
 
 ```sh
 just build
@@ -45,20 +45,22 @@ just build -t win -m release
 just build -t linux -m release
 ```
 
-`-t` 默认是 `all`，依次构建 macOS、Windows 和 Linux。`-m` 默认是 `release`。macOS 默认使用本机工具链的架构，也可通过 `-a arm64` 指定 Apple Silicon，或通过 `-a x86_64` 指定 Intel Mac。`-t all` 搭配 `-a` 时，该参数只选择 macOS 的架构。构建成功后生成独立便携目录，包含可执行文件、原版资源、examples 和许可文件，可整体复制到目标系统。
+`-t` 默认是 `all`，依次构建 macOS、Windows 和 Linux。`-m` 默认是 `release`。macOS 默认使用本机工具链的架构，也可通过 `-a arm64` 指定 Apple Silicon，或通过 `-a x86_64` 指定 Intel Mac。`-t all` 搭配 `-a` 时，该参数只选择 macOS 的架构。
 
-| `-t` | 构建目标 | 输出目录 |
+构建成功后直接在 `dist/` 生成 ZIP。文件名格式为 `平台-架构-模式-YYYYMMDD-HHMMSS.zip`，时间为命令开始时的本地时间。同一次 `-t all` 构建共用一个时间戳。ZIP 包含可执行文件、原版资源、示例和许可文件。
+
+| `-t` | 构建目标 | 产物示例 |
 |---|---|---|
-| `mac` | 本机 macOS 架构 | `dist/mac/<模式>/Level Editor.app` |
-| `mac -a <架构>` | Apple Silicon 或 Intel | `dist/mac/<架构>/<模式>/Level Editor.app` |
-| `win` | `x86_64-pc-windows-gnu` | `dist/win/<模式>/level-editor.exe` |
-| `linux` | `x86_64-unknown-linux-gnu`，glibc ≥ 2.28 | `dist/linux/<模式>/level-editor` |
+| `mac` | 本机 macOS 架构 | `dist/mac-arm64-debug-20261124-213915.zip` |
+| `mac -a x86_64` | Intel Mac | `dist/mac-x86_64-release-20261124-213915.zip` |
+| `win` | `x86_64-pc-windows-gnu` | `dist/win-x86_64-release-20261124-213915.zip` |
+| `linux` | `x86_64-unknown-linux-gnu`，glibc ≥ 2.28 | `dist/linux-x86_64-release-20261124-213915.zip` |
 
 本机 macOS 构建可以直接使用 Homebrew Rust。跨平台或跨架构构建需要已安装并选中的 Rustup 工具链，脚本会为它按需安装缺少的 Rust target。Windows 使用 [Homebrew MinGW](https://formulae.brew.sh/formula/mingw-w64)，缺少编译器时执行 `brew install mingw-w64`。编译器运行库静态链接。Linux 构建所需的 [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild) 0.21.8 和 Zig 0.15.2 会自动安装到 `~/.cargo/cross`，已设置 `CARGO_HOME` 时使用其 `cross` 子目录。其他项目可以通过 Cargo 的 `bin` 目录调用这两个命令。首次安装需要网络，后续构建复用已安装的工具和缓存。
 
 这些命令使用 `Cargo.lock` 构建当前源码并打印最终路径。Linux 运行时仍需 Vulkan 驱动及 X11/Wayland 运行库。Windows/Linux 的交叉编译与目标系统的 GUI 运行分别验收；本地构建记录见 [构建命令验收](docs/status/build-command.md)。
 
-macOS 的 `just build` 产物可在 Finder 中双击打开。发布流程也可以在根输出目录生成本机 Release 应用：
+macOS ZIP 解压后，在 Finder 中双击 `Level Editor.app` 即可打开。Windows 和 Linux ZIP 解压后，从 `level-editor/` 内运行 `level-editor.exe` 或 `level-editor`。单独打包本机 Release 应用可运行：
 
 ```sh
 scripts/package-macos
