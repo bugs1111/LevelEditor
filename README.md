@@ -27,7 +27,7 @@ scripts/run
 scripts/run examples/original/Typical_TopDown_example.ldtk
 ```
 
-在首页「示例」中打开 [Animated Tiles Molten Spring（熔泉洞窟）](examples/original/Animated_Tiles_Molten_Spring.ldtk)，再勾选关卡左侧「显示」中的「预览图块动画」。池塘水面同步起伏，瀑布高光逐行下移，岩浆冒泡，三支火把的火苗各自摇曳。点击 T 右侧的「图块动画」，选择 `Molten_Spring` 图集即可编辑帧和时长，火把对应主图块 #20。
+在首页「示例」中打开 [Animated Tiles Molten Spring（熔泉洞窟）](examples/original/Animated_Tiles_Molten_Spring.ldtk)，再勾选关卡左侧「显示」中的「预览图块动画」。池塘水面同步起伏，瀑布高光逐行下移，岩浆冒泡，三支火把的火苗各自摇曳。地形和四组动画共用 `Molten_Spring` 图集。点击 T 右侧的「图块动画」即可编辑帧和时长，火把对应主图块 #220。
 
 脚本使用 `PATH` 上的 Cargo。首次安装 Rust 可运行 `scripts/bootstrap-rust`，rustup 默认使用当前用户的 `~/.cargo` 和 `~/.rustup`。安装后打开新终端即可在各项目中使用。
 

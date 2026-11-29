@@ -882,11 +882,22 @@ mod tests {
             zoom: 1.,
         };
         app.switch_layer(0);
-        let atlas = 300;
-        assert!(app.set_atlas_selection(atlas, vec![10]));
-        let image_path = path.with_file_name("atlas").join("Molten_Spring.png");
+        let project = app.project.as_ref().unwrap();
+        let atlas = project.layer(K, 0).unwrap()["__tilesetDefUid"]
+            .as_i64()
+            .unwrap();
+        let tileset = project.tileset(atlas).unwrap();
+        let image_path = path
+            .parent()
+            .unwrap()
+            .join(tileset["relPath"].as_str().unwrap());
+        let pond_tile = 172;
+        let lava_tile = 196;
+        assert!(app.set_atlas_selection(atlas, vec![lava_tile]));
         let image = image::open(&image_path).unwrap().into_rgba8();
         let width = image.width() as f32;
+        let height = image.height() as f32;
+        let pond_frame_uv = |frame: u32| egui::pos2((32 + frame * 8) as f32 / width, 112. / height);
         app.assets
             .store_file_image(&ctx, &image_path, image)
             .unwrap();
@@ -926,11 +937,11 @@ mod tests {
         };
         app.set_tile_animation_preview(&ctx, true);
         // Each pond frame lasts 180 ms. Sample while the second tile is visible.
-        assert_eq!(water_uv(&mut app, 0.2, pond), egui::pos2(8. / width, 0.));
+        assert_eq!(water_uv(&mut app, 0.2, pond), pond_frame_uv(1));
         let original = app.project.as_ref().unwrap().layer(K, 0).unwrap()["gridTiles"].clone();
         tap_key(&mut app, &ctx, Key::I);
         map_click(&mut app, &ctx, pond);
-        assert_eq!(app.selected_tile_ids_for(atlas), [0]);
+        assert_eq!(app.selected_tile_ids_for(atlas), [pond_tile]);
         assert_eq!(
             app.project.as_ref().unwrap().layer(K, 0).unwrap()["gridTiles"],
             original
@@ -941,14 +952,17 @@ mod tests {
         let tile = tiles_at_cell(layer, [1, 8])
             .last()
             .expect("new tile next to pond");
-        assert_eq!((&tile["t"], &tile["src"]), (&json!(0), &json!([0, 0])));
+        assert_eq!(
+            (&tile["t"], &tile["src"]),
+            (&json!(pond_tile), &json!([32, 112]))
+        );
         assert!(app.history.can_undo());
         for point in [pond, adjacent] {
-            assert_eq!(water_uv(&mut app, 0.5, point), egui::pos2(16. / width, 0.));
+            assert_eq!(water_uv(&mut app, 0.5, point), pond_frame_uv(2));
         }
         app.set_tile_animation_preview(&ctx, false);
         for point in [pond, adjacent] {
-            assert_eq!(water_uv(&mut app, 0.6, point), egui::Pos2::ZERO);
+            assert_eq!(water_uv(&mut app, 0.6, point), pond_frame_uv(0));
         }
     }
 
