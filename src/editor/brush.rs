@@ -1338,7 +1338,7 @@ mod tests {
         tiles.push(survivors[2].clone());
         // The top tile determines the target, but all tiles in reached cells are erased.
         tiles.push(json!({"px":[0,0],"t":0}));
-        let project = template.project.as_ref().unwrap();
+        let project = template.project.as_deref().unwrap();
         let mut samples = Vec::new();
         for _ in 0..5 {
             let mut app = EditorApp::empty();

@@ -260,7 +260,7 @@ impl EditorApp {
         }
 
         (self.status, self.status_error) = previous_status;
-        let Some(project) = self.project.as_ref() else {
+        let Some(project) = self.project.as_deref() else {
             return false;
         };
         let result = (|| -> ldtk_core::Result<PendingSync> {

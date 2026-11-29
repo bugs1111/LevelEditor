@@ -372,7 +372,7 @@ impl EditorApp {
                             .refresh_resource_watches(current, &Default::default());
                     }
                     self.discard_unused_images(&saved.project);
-                    self.project = Some(saved.project);
+                    self.project = Some(saved.project.into());
                     self.animation_cache = None;
                     self.dirty = false;
                     self.history.clear_modified_levels();
@@ -540,7 +540,7 @@ impl EditorApp {
         }
         self.finish_gesture();
         self.finish_stroke();
-        let Some(mut project) = self.project.clone() else {
+        let Some(mut project) = self.project.as_deref().cloned() else {
             return;
         };
         let keys = project.level_keys();
@@ -601,7 +601,7 @@ impl EditorApp {
             return;
         }
         self.finish_stroke();
-        let Some(project) = self.project.clone() else {
+        let Some(project) = self.project.as_deref().cloned() else {
             return;
         };
         let format = format.to_owned();
@@ -749,7 +749,7 @@ impl EditorApp {
     }
 
     pub(super) fn rename_async(&mut self, ctx: &egui::Context, name: String) {
-        let Some(mut project) = self.project.clone() else {
+        let Some(mut project) = self.project.as_deref().cloned() else {
             return;
         };
         let snapshot = self.file_snapshot.clone();

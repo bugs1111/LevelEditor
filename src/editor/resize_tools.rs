@@ -288,7 +288,7 @@ mod native_tests {
             .unwrap();
         let key = project.level_keys()[0];
         project.add_entity(key, 0, uid, 32, 32).unwrap();
-        app.project = Some(project);
+        app.project = Some(project.into());
         app.selected = Some(key);
         app.entity_index = Some(0);
         app.viewport.zoom = 2.;

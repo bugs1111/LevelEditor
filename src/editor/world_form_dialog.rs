@@ -243,7 +243,7 @@ impl EditorApp {
         }
     }
     pub(super) fn create_form_world(&mut self) {
-        if self.project.as_ref().is_none_or(Project::is_backup) {
+        if self.project.as_deref().is_none_or(Project::is_backup) {
             return;
         }
         if let Some(world) = self.edit("World created", |p| {

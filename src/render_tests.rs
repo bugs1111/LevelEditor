@@ -25,6 +25,7 @@ pub(super) fn options(hidden: &HashSet<i64>, selected: LevelKey) -> RenderOption
         guides: true,
         async_paint: None,
         tile_animation: None,
+        tile_groups: None,
     }
 }
 fn frame(

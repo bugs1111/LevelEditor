@@ -765,6 +765,7 @@ impl EditorApp {
             (Key::E, false) => Panel::Entities,
             (Key::U, false) => Panel::Enums,
             (Key::T, false) => Panel::Tilesets,
+            (Key::M, false) => Panel::TileAnimations,
             (Key::H, false) => Panel::Help,
             (Key::Backtick, false) | (Key::W, true) => Panel::World,
             (Key::W, false)
@@ -1199,7 +1200,7 @@ impl EditorApp {
                         && self.gesture.is_none()
                         && self.level_resize.is_none()
                         && !self.stroke
-                        && !self.project.as_ref().is_some_and(Project::is_backup)
+                        && !self.project.as_deref().is_some_and(Project::is_backup)
                         && !egui::Popup::is_any_open(ctx)
                         && ctx.memory(|m| m.top_modal_layer().is_none()) =>
                 {
@@ -1285,6 +1286,30 @@ mod tests {
         app.set_project(project);
         keyboard_zoom_frame(&mut app, &ctx, 1., true, vec![]);
         (app, ctx)
+    }
+
+    #[test]
+    fn m_toggles_the_tile_animation_panel() {
+        let (mut app, ctx) = keyboard_zoom_editor();
+        let mut press = |time, key, modifiers| {
+            keyboard_zoom_frame(
+                &mut app,
+                &ctx,
+                time,
+                true,
+                vec![
+                    key_event(key, key, true, modifiers),
+                    key_event(key, key, false, modifiers),
+                ],
+            );
+            app.panel
+        };
+        assert_eq!(press(2., Key::M, egui::Modifiers::SHIFT), None);
+        assert_eq!(
+            press(3., Key::M, egui::Modifiers::NONE),
+            Some(Panel::TileAnimations)
+        );
+        assert_eq!(press(4., Key::M, egui::Modifiers::NONE), None);
     }
 
     #[test]

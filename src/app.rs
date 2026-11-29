@@ -92,6 +92,9 @@ mod shortcuts;
 mod text_editor;
 #[path = "editor/tile_animation_panel.rs"]
 mod tile_animation_panel;
+#[cfg(test)]
+#[path = "editor/tile_culling_tests.rs"]
+mod tile_culling_tests;
 #[path = "editor/tools.rs"]
 mod tools;
 #[path = "editor/ui_commit.rs"]
@@ -259,7 +262,7 @@ enum StartupWindow {
 type OperationProgress = Arc<Mutex<Option<(usize, usize)>>>;
 
 pub struct EditorApp {
-    project: Option<Project>,
+    project: Option<canvas::tile_groups::EditorProject>,
     history: History,
     selected: Option<LevelKey>,
     world_selection: Vec<String>,
@@ -751,7 +754,7 @@ impl EditorApp {
             .unwrap_or(0);
         self.camera_drag = None;
         self.space_fit_pending = false;
-        self.project = Some(project);
+        self.project = Some(project.into());
         self.layer = self
             .visible_layer_indices(false)
             .first()
@@ -995,7 +998,7 @@ impl EditorApp {
         if self.is_busy() || !self.settle_deferred_auto_paint() {
             return false;
         }
-        if !save_as && self.project.as_ref().is_some_and(Project::is_backup) {
+        if !save_as && self.project.as_deref().is_some_and(Project::is_backup) {
             self.report_canvas_notice(notifications::CanvasNotice::CannotSaveBackup);
             return false;
         }
@@ -1235,6 +1238,8 @@ impl EditorApp {
                 guides: self.grid,
                 async_paint: self.async_paint.as_ref(),
                 tile_animation,
+                tile_groups: (!self.stroke && self.async_paint.is_none())
+                    .then_some(&project.tile_groups),
             },
             linear_drag,
             &mut self.assets,
@@ -3572,7 +3577,7 @@ mod tests {
 
         let save_path = temp.path().join("project.ldtk");
         app.project
-            .as_ref()
+            .as_deref()
             .unwrap()
             .clone()
             .save(&save_path)

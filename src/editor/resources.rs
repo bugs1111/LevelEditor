@@ -269,7 +269,7 @@ impl EditorApp {
         );
         self.status_error = true;
         // Original backup inspection does not offer to relink missing files.
-        if !path.exists() && self.project.as_ref().is_some_and(Project::is_backup) {
+        if !path.exists() && self.project.as_deref().is_some_and(Project::is_backup) {
             return;
         }
         if let Some(entry) = self
@@ -747,8 +747,8 @@ impl EditorApp {
                         ui.add_space(16.);
                         ui.horizontal(|ui| {
                             let size = egui::vec2((width - 2.) * 0.5, 35.);
-                            let enabled =
-                                !missing || !self.project.as_ref().is_some_and(Project::is_backup);
+                            let enabled = !missing
+                                || !self.project.as_deref().is_some_and(Project::is_backup);
                             let primary = ui
                                 .add_enabled_ui(enabled, |ui| {
                                     project_dialogs::button(ui, action, size, false, 14.667)
@@ -1710,7 +1710,7 @@ mod missing_tests {
     #[test]
     fn ignore_dismisses_only_selected_failure_without_rewriting_the_project() {
         let mut app = EditorApp::empty();
-        app.project = Some(Project::new());
+        app.project = Some(Project::new().into());
         let before = app.project.as_ref().unwrap().json.clone();
         app.resource_missing = vec![
             (PathBuf::from("a.png"), vec![1], "missing".into()),

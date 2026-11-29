@@ -163,7 +163,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let mut app = EditorApp::empty();
         app.settings.value["language"] = json!("zh-CN");
-        app.project = Some(Project::new());
+        app.project = Some(Project::new().into());
         app.dirty = true;
         let ctx = egui::Context::default();
         theme::configure(&ctx);
@@ -237,7 +237,7 @@ mod tests {
         ] {
             let mut app = EditorApp::empty();
             app.settings.value["language"] = json!("zh-CN");
-            app.project = Some(Project::new());
+            app.project = Some(Project::new().into());
             app.dirty = dirty;
             let ctx = egui::Context::default();
             theme::configure(&ctx);
@@ -265,7 +265,7 @@ mod tests {
         let disk = std::fs::read(&source).unwrap();
         let mut app = EditorApp::empty();
         app.settings.path = Some(dir.path().join("settings.json"));
-        app.project = Some(project);
+        app.project = Some(project.into());
         app.history.begin_project(app.project.as_ref().unwrap());
         app.project.as_mut().unwrap().json["levels"][0]["identifier"] = json!("UnsavedAtCrash");
         app.dirty = true;
@@ -329,7 +329,7 @@ mod tests {
         project.add_entity(key, 0, uid, 0, 0).unwrap();
         app.history.begin(&project, key);
         project.layer_mut(key, 0).unwrap()["entityInstances"][0]["px"] = json!([48, 0]);
-        app.project = Some(project);
+        app.project = Some(project.into());
         app.gesture = Some(tools::Gesture::EntityMove {
             key,
             layer: 0,
@@ -362,7 +362,7 @@ mod tests {
         project.save(&source).unwrap();
         {
             let mut app = EditorApp::empty();
-            app.project = Some(project.clone());
+            app.project = Some(project.clone().into());
             app.capture_crash("clean crash".into(), dir.path().join("fallback"));
             assert!(app.crash.as_ref().unwrap().1.is_none());
             assert!(project.list_backups().unwrap().is_empty());
@@ -370,7 +370,7 @@ mod tests {
         {
             let mut app = EditorApp::empty();
             app.settings.path = Some(dir.path().join("settings.json"));
-            app.project = Some(project.clone());
+            app.project = Some(project.clone().into());
             app.project.as_mut().unwrap().json["levels"][0]["identifier"] =
                 json!("DiscardNormally");
             app.dirty = true;
@@ -394,7 +394,7 @@ mod tests {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut app = EditorApp::empty();
             app.settings.path = Some(dir.path().join("settings.json"));
-            app.project = Some(project);
+            app.project = Some(project.into());
             app.project.as_mut().unwrap().json["levels"][0]["identifier"] = json!("Unwinding");
             app.dirty = true;
             panic!("simulated native failure outside update");
@@ -419,7 +419,7 @@ mod tests {
         let blocked = dir.path().join("not-a-directory");
         std::fs::write(&blocked, "keep").unwrap();
         let mut app = EditorApp::empty();
-        app.project = Some(Project::new());
+        app.project = Some(Project::new().into());
         app.dirty = true;
         app.capture_crash("original fault".into(), blocked.clone());
         let (message, path) = app.crash.as_ref().unwrap();

@@ -498,7 +498,7 @@ impl EditorApp {
                 | Panel::Tilesets
                 | Panel::TileAnimations
                 | Panel::Rules
-        ) && self.project.as_ref().is_some_and(Project::is_backup);
+        ) && self.project.as_deref().is_some_and(Project::is_backup);
         let heading = if rules {
             self.project
                 .as_ref()

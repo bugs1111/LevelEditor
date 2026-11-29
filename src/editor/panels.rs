@@ -268,7 +268,7 @@ impl EditorApp {
             return;
         }
         self.backup_project_controls(ui);
-        if self.project.as_ref().is_some_and(Project::is_backup) {
+        if self.project.as_deref().is_some_and(Project::is_backup) {
             return;
         }
         ui.horizontal(|ui| {

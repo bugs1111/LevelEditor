@@ -596,7 +596,11 @@ impl EditorApp {
 
     #[cfg(test)]
     fn search_results(&self, query: &str) -> Vec<Entry> {
-        let index = self.project.as_ref().map(search_index).unwrap_or_default();
+        let index = self
+            .project
+            .as_deref()
+            .map(search_index)
+            .unwrap_or_default();
         matching(&index, &keywords(query))
             .map(|(_, entry)| entry.clone())
             .collect()
@@ -654,7 +658,11 @@ impl EditorApp {
                     return None;
                 }
                 let index = self.search_entries.get_or_insert_with(|| SearchIndex {
-                    entries: self.project.as_ref().map(search_index).unwrap_or_default(),
+                    entries: self
+                        .project
+                        .as_deref()
+                        .map(search_index)
+                        .unwrap_or_default(),
                     ..Default::default()
                 });
                 let layout_width = ui.available_width() - ui.spacing().scroll.allocated_width();

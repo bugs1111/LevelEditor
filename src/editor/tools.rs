@@ -1306,7 +1306,7 @@ impl EditorApp {
             self.fit = false;
         }
         if self.picking_point_in_level_panel() {
-            if !self.project.as_ref().is_some_and(Project::is_backup) {
+            if !self.project.as_deref().is_some_and(Project::is_backup) {
                 self.field_pick_input(ctx, rect, response);
             }
             return;
@@ -1380,7 +1380,7 @@ impl EditorApp {
         if space {
             return;
         }
-        if self.project.as_ref().is_some_and(Project::is_backup) {
+        if self.project.as_deref().is_some_and(Project::is_backup) {
             if pressed
                 && response.interact_rect.contains(pointer)
                 && ctx

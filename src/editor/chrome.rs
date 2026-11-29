@@ -1311,7 +1311,7 @@ impl EditorApp {
                         egui::include_image!("../../assets/icons/tileAnimation.svg"),
                         orange,
                         "Tile animations",
-                        &[][..],
+                        &["M"][..],
                     ),
                     (
                         Panel::Help,

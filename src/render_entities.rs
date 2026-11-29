@@ -722,6 +722,7 @@ pub(super) fn preview(
         guides: false,
         async_paint: None,
         tile_animation: None,
+        tile_groups: None,
     };
     let mut scene = Scene {
         ctx,

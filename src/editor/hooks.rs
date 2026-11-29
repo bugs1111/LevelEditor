@@ -229,7 +229,7 @@ impl EditorApp {
         if self.reject_conflicting_save_folder(&path) {
             return;
         }
-        let Some(mut project) = self.project.clone() else {
+        let Some(mut project) = self.project.as_deref().cloned() else {
             return;
         };
         self.last_chance = None;
@@ -293,7 +293,7 @@ mod tests {
         let iid = text(&project.json, "iid", "").to_owned();
         other.set_trust(&iid, Some(true)).unwrap();
         app.settings = settings::Settings::load_at(path);
-        app.project = Some(project);
+        app.project = Some(project.into());
         app.command_open = true;
         let ctx = egui::Context::default();
         app.queue_hook_commands(

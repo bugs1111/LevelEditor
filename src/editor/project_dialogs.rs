@@ -1621,7 +1621,7 @@ mod tests {
         let output = frame(&mut app, &ctx, vec![]);
         click(&mut app, &ctx, label(&output, "Other").center());
         assert_eq!(app.layer, 2);
-        app.set_project(app.project.as_ref().unwrap().clone());
+        app.set_project(app.project.as_deref().unwrap().clone());
         assert_eq!(app.layer, 2, "restore the project's saved filter on open");
         app.switch_layer(3);
         let output = frame(&mut app, &ctx, vec![]);
@@ -2035,7 +2035,7 @@ mod tests {
                 "opening must not change the project"
             );
             click(&mut app, &ctx, label(&output, choice).center());
-            let project = app.project.as_ref().unwrap();
+            let project = app.project.as_deref().unwrap();
             assert_eq!(project.json["backupOnSave"], json!(enabled));
             assert_eq!(
                 project.json["flags"]

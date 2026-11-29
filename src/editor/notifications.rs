@@ -741,7 +741,7 @@ mod tests {
         let path = PathBuf::from("backup_2024-01-04_11-00-00/World.ldtk");
         project.path = Some(path.clone());
         project.json["tutorialDesc"] = serde_json::json!("First line\nSecond line");
-        app.project = Some(project);
+        app.project = Some(project.into());
         ctx.data_mut(|data| {
             data.insert_temp(
                 project_dialogs::backup_original_key(&path),

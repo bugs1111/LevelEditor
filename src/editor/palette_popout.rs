@@ -872,7 +872,7 @@ mod tests {
     fn keyboard_navigation_scrolls_to_saved_and_regular_tiles_and_snaps_on_wrap() {
         let (mut app, ctx, area_id, _) = editor();
         ctx.style_mut(|style| style.animation_time = 0.);
-        let mut project = app.project.take().unwrap();
+        let mut project = app.project.as_deref().unwrap().clone();
         let layer = project.add_layer("Ground", "Tiles", 16).unwrap();
         project.assign_tileset(layer, 10).unwrap();
         project.update_tileset_definition(

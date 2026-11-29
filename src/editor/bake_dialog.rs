@@ -47,7 +47,7 @@ impl EditorApp {
         }
         self.finish_gesture();
         self.finish_stroke();
-        let Some(project) = &self.project else {
+        let Some(project) = self.project.as_deref() else {
             return;
         };
         let Some(def) = project.layer_def(uid) else {

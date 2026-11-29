@@ -2,6 +2,8 @@
 pub(crate) mod animation;
 #[path = "render_blur.rs"]
 mod blur;
+#[path = "render_tile_groups.rs"]
+pub(crate) mod tile_groups;
 pub fn configure_gpu(state: Option<&eframe::egui_wgpu::RenderState>) {
     blur::configure(state);
 }
@@ -301,6 +303,7 @@ pub struct RenderOptions<'a> {
     pub guides: bool,
     pub(crate) async_paint: Option<&'a AsyncPaintPreview>,
     pub(crate) tile_animation: Option<(&'a animation::AnimationCache, f64)>,
+    pub(crate) tile_groups: Option<&'a tile_groups::TileGroups>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -331,7 +334,12 @@ pub(super) fn values(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
 }
 
+#[cfg(test)]
+thread_local! { pub(crate) static TILE_ANCHOR_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
 pub(super) fn tile_anchor(tile: &Value) -> &Value {
+    #[cfg(test)]
+    TILE_ANCHOR_READS.with(|n| n.set(n.get() + 1));
     // LDtk writes the anchor first in both manual and generated tile records.
     if let Some((key, anchor)) = tile.as_object().and_then(|fields| fields.iter().next())
         && key == "px"
@@ -1243,8 +1251,38 @@ impl Scene<'_> {
                     egui::pos2(right, screen_axis(1, y + tile_size)),
                 ))
             };
-        for (index, group) in tile_groups.into_iter().enumerate() {
-            let auto = index == 0;
+        let sources = [(true, tile_groups[0]), (false, grid_tiles)];
+        let mut visible_groups = Vec::new();
+        let groups = if unshifted
+            && sources
+                .iter()
+                .any(|(_, tiles)| tiles.len() >= tile_groups::MIN_INDEXED_TILES)
+            && let Some(cache) = self.options.tile_groups
+        {
+            for &(auto, tiles) in &sources {
+                if auto && !self.options.render_auto {
+                    continue;
+                }
+                if tiles.len() < tile_groups::MIN_INDEXED_TILES {
+                    visible_groups.push((auto, tiles));
+                    continue;
+                }
+                cache.for_each_visible(
+                    tiles,
+                    |bounds| {
+                        screen_axis(0, bounds.min.x) <= clip.right()
+                            && screen_axis(0, bounds.max.x + tile_size) >= clip.left()
+                            && screen_axis(1, bounds.min.y) <= clip.bottom()
+                            && screen_axis(1, bounds.max.y + tile_size) >= clip.top()
+                    },
+                    |visible| visible_groups.push((auto, visible)),
+                );
+            }
+            visible_groups.as_slice()
+        } else {
+            &sources
+        };
+        for &(auto, group) in groups {
             if auto && !self.options.render_auto {
                 continue;
             }
@@ -2113,6 +2151,7 @@ pub fn draw_group_ghost(
         guides: false,
         async_paint: None,
         tile_animation: None,
+        tile_groups: None,
     };
     let mut scene = Scene {
         ctx,

@@ -120,7 +120,7 @@ impl EditorApp {
         let keep_menu_during_save = self.world_context.menu_open()
             && (self.saving.is_some() || self.holding_save_completion());
         let covered_by_search = self.command_palette && self.world_context.menu_open();
-        if self.project.as_ref().is_none_or(Project::is_backup)
+        if self.project.as_deref().is_none_or(Project::is_backup)
             || self.picking_entity_ref()
             || self
                 .panel
@@ -542,7 +542,7 @@ impl EditorApp {
         self.world_context = WorldContext::default();
     }
     pub(super) fn start_level_spot_picker(&mut self) {
-        if self.project.as_ref().is_none_or(Project::is_backup) {
+        if self.project.as_deref().is_none_or(Project::is_backup) {
             return;
         }
         self.finish_gesture();

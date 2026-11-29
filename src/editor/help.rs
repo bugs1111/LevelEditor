@@ -571,6 +571,7 @@ impl EditorApp {
                         ("E", "Open \"Entities\" panel"),
                         ("U", "Open \"Enumerations\" panel"),
                         ("T", "Open \"Tileset\" panel"),
+                        ("M", "Open \"Tile animations\" panel"),
                     ],
                     false,
                 );
