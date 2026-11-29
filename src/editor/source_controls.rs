@@ -1349,11 +1349,23 @@ pub(super) enum TilesetChoice {
     EmbeddedIcons,
 }
 
+pub(super) const EMBEDDED_ICONS_LABEL: &str = if MAC_APP_STORE {
+    "⚙ Level Editor icons"
+} else {
+    "⚙ Internal icons"
+};
+
+pub(super) const EMBEDDED_TILESETS_LABEL: &str = if MAC_APP_STORE {
+    "Integrated Level Editor tilesets"
+} else {
+    "Integrated LDtk tilesets"
+};
+
 pub(super) fn grouped_tileset_choices<'a>(
     ui: &egui::Ui,
     tilesets: &'a [Value],
 ) -> Vec<(TilesetChoice, (&'a str, Option<&'a str>))> {
-    let internal_icons = locale::tr(ui, "⚙ Internal icons");
+    let internal_icons = locale::tr(ui, EMBEDDED_ICONS_LABEL);
     let mut groups = std::collections::BTreeMap::<Option<&str>, Vec<(TilesetChoice, &str)>>::new();
     for tileset in tilesets {
         let Some(uid) = tileset["uid"].as_i64() else {
@@ -1406,7 +1418,7 @@ pub(super) fn grouped_tileset_choices<'a>(
             TilesetChoice::EmbeddedIcons,
             (
                 internal_icons,
-                Some(locale::tr(ui, "Integrated LDtk tilesets")),
+                Some(locale::tr(ui, EMBEDDED_TILESETS_LABEL)),
             ),
         ));
     }

@@ -1,0 +1,81 @@
+#!/bin/sh
+set -eu
+project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$project_dir"
+
+if [ "$#" -eq 1 ] && [ "$1" = --preview ]; then
+    preview=true
+    bundle_id=io.ldtk.rust-port.store-preview
+    build_number=1
+    app_signer=-
+elif [ "$#" -eq 5 ]; then
+    preview=false
+    bundle_id=$1
+    build_number=$2
+    profile=$3
+    app_signer=$4
+    installer_signer=$5
+    test -f "$profile"
+else
+    printf 'Usage: %s --preview\n       %s <bundle-id> <build-number> <provisionprofile> <app-identity> <installer-identity>\n' "$0" "$0" >&2
+    exit 2
+fi
+
+mkdir -p dist
+staging=$(mktemp -d "$project_dir/dist/.mac-app-store.XXXXXX")
+trap 'rm -rf "$staging"' EXIT
+trap 'exit 1' HUP INT TERM
+entitlements="$staging/entitlements.plist"
+cp scripts/macos-store-entitlements.plist "$entitlements"
+if [ "$preview" = false ]; then
+    security cms -D -i "$profile" > "$staging/profile.plist"
+    app_identifier=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.application-identifier' "$staging/profile.plist")
+    team=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$staging/profile.plist")
+    if [ "$app_identifier" != "$team.$bundle_id" ]; then
+        printf 'The distribution profile must match bundle ID %s.\n' "$bundle_id" >&2
+        exit 2
+    fi
+    /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string $app_identifier" "$entitlements"
+    /usr/libexec/PlistBuddy -c "Add :com.apple.developer.team-identifier string $team" "$entitlements"
+fi
+
+scripts/cargo build --release --bin level-editor --locked --no-default-features --features mac-app-store \
+    --target-dir "$project_dir/target/mac-app-store"
+app="$staging/Level Editor.app"
+scripts/package-macos "$project_dir/target/mac-app-store/release/level-editor" "$app" >/dev/null
+plutil -replace CFBundleIdentifier -string "$bundle_id" "$app/Contents/Info.plist"
+plutil -replace CFBundleVersion -string "$build_number" "$app/Contents/Info.plist"
+plutil -insert ITSAppUsesNonExemptEncryption -bool NO "$app/Contents/Info.plist"
+rm "$app/Contents/Resources/level-editor-install.json"
+rm -f "$app/Contents/Resources/assets/bitmap_fonts/pixel_berry.png" \
+    "$app/Contents/Resources/assets/bitmap_fonts/pixel_berry.xml" \
+    "$app/Contents/Resources/assets/embedAtlas/finalbossblues-icons_full_16.png" \
+    "$app/Contents/Resources/assets/appIcon.png" \
+    "$app/Contents/Resources/assets/img/deepnight.png" \
+    "$app/Contents/Resources/assets/img/LDtk-shine-1024.png" \
+    "$app/Contents/Resources/assets/img/LDtk-simple.svg" \
+    "$app/Contents/Resources/assets/img/LDtk.svg" \
+    "$app/Contents/Resources/assets/img/githubBanner.png"
+rm -rf "$app/Contents/Resources/assets/changelogImg"
+for example in Entities Typical_2D_platformer_example Typical_TopDown_example \
+    Test_file_for_API_showing_all_features WorldMap_GridVania_layout; do
+    rm -f "$app/Contents/Resources/examples/original/thumbs/$example.png"
+done
+
+if [ "$preview" = true ]; then
+    codesign --force --sign - --entitlements "$entitlements" "$app"
+    codesign --verify --deep --strict "$app"
+    output=$(mktemp -d "$project_dir/dist/mac-app-store-preview.XXXXXX")
+    mv "$app" "$output/"
+    printf 'Sandbox preview: %s/Level Editor.app\n' "$output"
+else
+    cp "$profile" "$app/Contents/embedded.provisionprofile"
+    codesign --force --sign "$app_signer" --entitlements "$entitlements" "$app"
+    codesign --verify --deep --strict "$app"
+    package="$staging/Level-Editor.pkg"
+    productbuild --sign "$installer_signer" --component "$app" /Applications "$package"
+    pkgutil --check-signature "$package"
+    output="$project_dir/dist/Level-Editor-App-Store-$build_number.pkg"
+    mv -f "$package" "$output"
+    printf 'Mac App Store package: %s\n' "$output"
+fi

@@ -41,7 +41,9 @@ fn changelog_markdown_at(entry: &ChangelogEntry, root: &std::path::Path) -> Stri
     let mut markdown = parts.next().unwrap_or_default().to_owned();
     for part in parts {
         if let Some((image, after)) = part.split_once(')') {
-            markdown.push_str(&format!("![](<file://{root}/{image}>)"));
+            if !MAC_APP_STORE {
+                markdown.push_str(&format!("![](<file://{root}/{image}>)"));
+            }
             markdown.push_str(after);
         } else {
             markdown.push_str("![](");
@@ -84,6 +86,19 @@ const VIDEO_GUIDES: [(&str, &str); 2] = [
     ),
     ("ah5MLaU5m8s", "Unity integration by Cammin"),
 ];
+const VIDEO_THUMBNAIL_LIMIT: u64 = 1024 * 1024;
+
+fn download_video_thumbnail(agent: &ureq::Agent, url: &str) -> Option<Vec<u8>> {
+    agent
+        .get(url)
+        .call()
+        .ok()?
+        .body_mut()
+        .with_config()
+        .limit(VIDEO_THUMBNAIL_LIMIT)
+        .read_to_vec()
+        .ok()
+}
 
 fn request_video_thumbnails(ctx: &egui::Context) {
     let key = egui::Id::new("help-video-thumbnails-requested");
@@ -96,23 +111,15 @@ fn request_video_thumbnails(ctx: &egui::Context) {
     }
     let ctx = ctx.clone();
     std::thread::spawn(move || {
-        let config = ureq::Agent::config_builder()
+        let agent: ureq::Agent = ureq::Agent::config_builder()
             .https_only(true)
             .timeout_global(Some(std::time::Duration::from_secs(5)))
-            .build();
-        let agent: ureq::Agent = config.into();
+            .build()
+            .into();
         let mut loaded = false;
         for (id, _) in VIDEO_GUIDES {
             let url = format!("https://img.youtube.com/vi/{id}/0.jpg");
-            let Ok(mut response) = agent.get(&url).call() else {
-                continue;
-            };
-            let Ok(bytes) = response
-                .body_mut()
-                .with_config()
-                .limit(1024 * 1024)
-                .read_to_vec()
-            else {
+            let Some(bytes) = download_video_thumbnail(&agent, &url) else {
                 continue;
             };
             if matches!(image::guess_format(&bytes), Ok(image::ImageFormat::Jpeg)) {
@@ -388,7 +395,9 @@ impl EditorApp {
     }
 
     pub(super) fn help_contents(&mut self, ui: &mut egui::Ui) {
-        request_video_thumbnails(ui.ctx());
+        if !MAC_APP_STORE {
+            request_video_thumbnails(ui.ctx());
+        }
         let width = ui.available_width();
         let unavailable = ui
             .data(|data| data.get_temp::<bool>(egui::Id::new("help-video-thumbnails-unavailable")))
@@ -1119,6 +1128,11 @@ mod tests {
             notes: "Before.\n\n![](logo#1.png)\n\n[Unchanged link](https://example.test/help)\n",
         };
         let markdown = changelog_markdown_at(&entry, &root);
+        if MAC_APP_STORE {
+            assert!(!markdown.contains("![]("));
+            assert!(markdown.contains("[Unchanged link](https://example.test/help)"));
+            return;
+        }
         let expected = format!("file://{}", image.to_string_lossy().replace('\\', "/"));
         let ctx = egui::Context::default();
         egui_extras::install_image_loaders(&ctx);
@@ -1188,6 +1202,11 @@ mod tests {
         let major = entries.iter().find(|e| e.version == "1.5.0").unwrap();
         assert_eq!(major.title, "New LDtk logo");
         let markdown = changelog_markdown(major);
+        if MAC_APP_STORE {
+            assert!(!markdown.contains("file://"));
+            assert!(!markdown.contains("![]("));
+            return;
+        }
         assert!(markdown.contains("file://"));
         for image in major
             .notes

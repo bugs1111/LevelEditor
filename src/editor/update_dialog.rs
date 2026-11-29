@@ -27,6 +27,9 @@ fn state(ctx: &egui::Context) -> Arc<Mutex<Dialog>> {
     })
 }
 pub(super) fn settings_update_version(ctx: &egui::Context) -> Option<String> {
+    if MAC_APP_STORE {
+        return None;
+    }
     let shared = state(ctx);
     let dialog = shared.lock().unwrap_or_else(|error| error.into_inner());
     match &dialog.updater.state {
@@ -88,6 +91,9 @@ fn action_button(ui: &mut egui::Ui, label: &str, primary: bool) -> egui::Respons
 
 impl EditorApp {
     pub(super) fn shutdown_updater(&self, ctx: &egui::Context) {
+        if MAC_APP_STORE {
+            return;
+        }
         state(ctx)
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -95,6 +101,9 @@ impl EditorApp {
             .shutdown();
     }
     pub(super) fn initialize_updater(&mut self, ctx: &egui::Context) {
+        if MAC_APP_STORE {
+            return;
+        }
         let state = state(ctx);
         let mut dialog = state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(error) = updater::prior_install_failure() {
@@ -105,6 +114,9 @@ impl EditorApp {
         }
     }
     pub(super) fn open_updater(&mut self, ctx: &egui::Context) {
+        if MAC_APP_STORE {
+            return;
+        }
         let state = state(ctx);
         let mut dialog = state.lock().unwrap_or_else(|e| e.into_inner());
         dialog.open = true;
@@ -124,6 +136,9 @@ impl EditorApp {
         matches!(dialog.updater.state, State::Installing | State::Restarting)
     }
     pub(super) fn install_pending_update(&mut self, ctx: &egui::Context) {
+        if MAC_APP_STORE {
+            return;
+        }
         let state = state(ctx);
         let mut dialog = state.lock().unwrap_or_else(|e| e.into_inner());
         let reopen = self.project.as_ref().and_then(|p| p.path.clone());
@@ -133,6 +148,9 @@ impl EditorApp {
             .install(reopen, move || wake.request_repaint());
     }
     pub(super) fn update_dialog(&mut self, ctx: &egui::Context) {
+        if MAC_APP_STORE {
+            return;
+        }
         let state = state(ctx);
         let mut dialog = state.lock().unwrap_or_else(|e| e.into_inner());
         dialog.updater.poll();
@@ -474,7 +492,7 @@ impl EditorApp {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(all(target_os = "macos", feature = "mac-app-store"))))]
 mod tests {
     use super::*;
     #[test]

@@ -47,6 +47,9 @@ mod level_resize;
 mod library;
 #[path = "editor/locale.rs"]
 mod locale;
+#[cfg(all(target_os = "macos", feature = "mac-app-store"))]
+#[path = "editor/macos_store.rs"]
+mod macos_store;
 #[cfg(test)]
 #[path = "editor/modal_workflow_tests.rs"]
 mod modal_workflow_tests;
@@ -160,6 +163,8 @@ fn window_title(
     title.push_str("Level Editor");
     title
 }
+
+pub const MAC_APP_STORE: bool = cfg!(all(target_os = "macos", feature = "mac-app-store"));
 
 fn resource_path(relative: &str) -> PathBuf {
     resource_path_in(relative, std::env::current_exe().ok().as_deref())
@@ -390,6 +395,8 @@ pub struct EditorApp {
     focus_frames: Option<u8>,
     ui_commit: ui_commit::UiCommit,
     world_context: world_context::WorldContext,
+    #[cfg(all(target_os = "macos", feature = "mac-app-store"))]
+    store_directories: macos_store::Directories,
 }
 
 impl EditorApp {
@@ -634,10 +641,18 @@ impl EditorApp {
             focus_frames: None,
             ui_commit: ui_commit::UiCommit::default(),
             world_context: world_context::WorldContext::default(),
+            #[cfg(all(target_os = "macos", feature = "mac-app-store"))]
+            store_directories: macos_store::Directories::default(),
         }
     }
 
     fn open_async(&mut self, ctx: &egui::Context, path: PathBuf) {
+        if MAC_APP_STORE
+            && !path.starts_with(resource_path("examples/original"))
+            && !self.authorize_project_folder(&path)
+        {
+            return;
+        }
         let (tx, rx) = mpsc::channel();
         self.loading = Some(rx);
         let progress = Arc::new(Mutex::new(Some((0, 1))));
@@ -1436,6 +1451,16 @@ impl EditorApp {
 }
 
 impl EditorApp {
+    fn authorize_project_folder(&mut self, _path: &Path) -> bool {
+        #[cfg(all(target_os = "macos", feature = "mac-app-store"))]
+        if !cfg!(test) && !self.store_directories.authorize(_path, &mut self.settings) {
+            self.status = "Choose the folder containing the project to grant access.".into();
+            self.status_error = true;
+            return false;
+        }
+        true
+    }
+
     fn run_command(&mut self, command: String, cwd: Option<PathBuf>) {
         let ctx = self.repaint.clone().unwrap_or_default();
         self.queue_hook_commands(
@@ -1713,7 +1738,9 @@ impl EditorApp {
             .cpu_usage
             .map(|s| s * 1000.0)
             .unwrap_or(started.elapsed().as_secs_f32() * 1000.0);
-        crate::updater::mark_started();
+        if !MAC_APP_STORE {
+            crate::updater::mark_started();
+        }
     }
 }
 
@@ -5052,21 +5079,23 @@ mod tests {
         app.save(false);
         let ctx = egui::Context::default();
         let until = Instant::now() + std::time::Duration::from_secs(3);
-        while Instant::now() < until {
-            app.poll_services(&ctx);
-            app.poll_command(&ctx);
-            app.poll_hooks(&ctx);
-            if app.command_open && app.command_result.is_none() {
-                break;
+        if !MAC_APP_STORE {
+            while Instant::now() < until {
+                app.poll_services(&ctx);
+                app.poll_command(&ctx);
+                app.poll_hooks(&ctx);
+                if app.command_open && app.command_result.is_none() {
+                    break;
+                }
+                std::thread::yield_now();
             }
-            std::thread::yield_now();
+            assert!(
+                app.command_open,
+                "Failure output stays visible until the user closes it"
+            );
+            assert!(app.dirty);
+            app.command_open = false;
         }
-        assert!(
-            app.command_open,
-            "Failure output stays visible until the user closes it"
-        );
-        assert!(app.dirty);
-        app.command_open = false;
         while Instant::now() < until && (app.dirty || app.is_busy()) {
             app.poll_hooks(&ctx);
             app.poll_services(&ctx);
@@ -5074,8 +5103,9 @@ mod tests {
         }
         assert!(
             !app.dirty,
-            "Closing the command output must allow saving to continue"
+            "The project must save even when the before-save command fails or is disabled"
         );
+        assert!(!app.command_open);
         assert_eq!(
             Project::load(path).unwrap().json,
             app.project.as_ref().unwrap().json

@@ -647,6 +647,9 @@ impl EditorApp {
     }
 
     pub(super) fn import_ogmo_async(&mut self, ctx: &egui::Context, path: PathBuf) {
+        if !self.authorize_project_folder(&path) {
+            return;
+        }
         let (tx, rx) = mpsc::channel();
         self.loading = Some(rx);
         self.set_operation_status("Importing Ogmo project…");
@@ -701,6 +704,9 @@ impl EditorApp {
         original: PathBuf,
         restore: bool,
     ) {
+        if !self.authorize_project_folder(&backup) || !self.authorize_project_folder(&original) {
+            return;
+        }
         // Relinking or restoring the open backup reuses the original editor's preview state.
         let keep_canvas_preview = self
             .project

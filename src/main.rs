@@ -20,9 +20,13 @@ fn main() -> eframe::Result {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
     if first.as_deref() == Some(std::ffi::OsStr::new("--mcp")) {
-        let result = match (args.next(), args.next()) {
-            (Some(path), None) => mcp::run(PathBuf::from(path)),
-            _ => Err("Usage: level-editor --mcp <project.ldtk>".into()),
+        let result = if app::MAC_APP_STORE {
+            Err("MCP is unavailable in the Mac App Store build.".into())
+        } else {
+            match (args.next(), args.next()) {
+                (Some(path), None) => mcp::run(PathBuf::from(path)),
+                _ => Err("Usage: level-editor --mcp <project.ldtk>".into()),
+            }
         };
         if let Err(error) = result {
             eprintln!("{error}");
@@ -30,7 +34,9 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
-    if let Some(result) = updater::apply_update_cli() {
+    if !app::MAC_APP_STORE
+        && let Some(result) = updater::apply_update_cli()
+    {
         if let Err(error) = result {
             eprintln!("{error}");
             std::process::exit(1);

@@ -322,11 +322,24 @@ impl EditorApp {
                 row(ui,"Navigation keys layout","navKeys",right_width, |ui| choice(ui,&values,&mut patch,"navigationKeys",&[("Wasd","WASD"),("Zqsd","ZQSD"),("Arrows","ARROWS")]));
                 heading(ui,"Advanced options");
                 row(ui,"Try to use best GPU","Try to use best GPU",right_width, |ui| { checkbox(ui,&values,&mut patch,"useBestGPU"); ui.label(locale::tr(ui, "(Recommended)")); });
-                row(ui,"Auto update","nativeAutoDownloadUpdates",right_width, |ui| {
-                    let response = ui.scope(|ui| checkbox(ui,&values,&mut patch,"autoInstallUpdates")).response;
-                    response.action_tooltip(locale::tr(ui, "Automatically download updates on supported native platforms. Installation still requires confirmation."));
-                    ui.label(locale::tr(ui, "(Recommended)"));
-                    if source_controls::small_button(ui, "Check for updates").clicked() { self.open_updater(ui.ctx()); }
+                if !MAC_APP_STORE {
+                    row(ui,"Auto update","nativeAutoDownloadUpdates",right_width, |ui| {
+                        let response = ui.scope(|ui| checkbox(ui,&values,&mut patch,"autoInstallUpdates")).response;
+                        response.action_tooltip(locale::tr(ui, "Automatically download updates on supported native platforms. Installation still requires confirmation."));
+                        ui.label(locale::tr(ui, "(Recommended)"));
+                        if source_controls::small_button(ui, "Check for updates").clicked() { self.open_updater(ui.ctx()); }
+                    });
+                }
+                #[cfg(all(target_os = "macos", feature = "mac-app-store"))]
+                egui::CollapsingHeader::new(locale::tr(ui, "Privacy Policy")).show(ui, |ui| {
+                    type Cache = std::sync::Arc<std::sync::Mutex<egui_commonmark::CommonMarkCache>>;
+                    let id = ui.id().with("privacy-policy");
+                    let cache = ui.ctx().data_mut(|data| data.get_temp_mut_or_default::<Cache>(id).clone());
+                    egui_commonmark::CommonMarkViewer::new().show(
+                        ui,
+                        &mut cache.lock().unwrap(),
+                        include_str!("../../docs/privacy-policy.md"),
+                    );
                 });
                 row(ui,"Log file","Log file",right_width, |ui| {
                     if let Some(path) = app_log::path(self.settings.path.as_deref()) {
@@ -344,6 +357,10 @@ impl EditorApp {
                     } else { ui.label(locale::tr(ui, "No log file in this session")); }
                 });
                 row(ui,"AI assistant (MCP)","mcp",right_width, |ui| {
+                    if MAC_APP_STORE {
+                        ui.label(locale::tr(ui, "MCP is unavailable in the Mac App Store build."));
+                        return;
+                    }
                     let project = self.project.as_ref().and_then(|p| p.path.as_deref()).and_then(Path::to_str);
                     let executable = std::env::current_exe().ok();
                     let command = executable.as_deref().and_then(Path::to_str);
@@ -525,6 +542,17 @@ mod tests {
         (app, ctx)
     }
 
+    #[cfg(all(target_os = "macos", feature = "mac-app-store"))]
+    #[test]
+    fn store_privacy_policy_opens_in_application_settings() {
+        let (mut app, ctx) = setup();
+        let output = frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, label(&output, "Privacy Policy"));
+        let output = frame(&mut app, &ctx, vec![]);
+        label(&output, "Project files and settings");
+    }
+
+    #[cfg(not(all(target_os = "macos", feature = "mac-app-store")))]
     #[test]
     fn copied_mcp_configuration_uses_the_level_editor_server_name() {
         let (mut app, ctx) = setup();
@@ -932,6 +960,15 @@ mod tests {
                 style.interaction.show_tooltips_only_when_still = false;
             });
             let output = frame(&mut app, &ctx, vec![]);
+            if MAC_APP_STORE && name == "Auto update" {
+                for hidden in ["Auto update", "Check for updates", "Copy MCP configuration"] {
+                    assert!(!output.shapes.iter().any(|shape| {
+                        matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == hidden)
+                    }));
+                }
+                label(&output, "MCP is unavailable in the Mac App Store build.");
+                continue;
+            }
             let pos = badge_pos(&output, name);
             frame(&mut app, &ctx, vec![egui::Event::PointerMoved(pos)]);
             for _ in 0..4 {

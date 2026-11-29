@@ -499,10 +499,16 @@ fn load_aseprite_atlas(path: &Path) -> Result<RgbaImage> {
     Ok(atlas)
 }
 
+#[cfg(all(target_os = "macos", feature = "mac-app-store-icons"))]
+pub const EMBEDDED_ATLAS_PNG: &[u8] =
+    include_bytes!("../../../assets/embedAtlas/level-editor-icons.png");
+
+#[cfg(not(all(target_os = "macos", feature = "mac-app-store-icons")))]
+pub const EMBEDDED_ATLAS_PNG: &[u8] =
+    include_bytes!("../../../assets/embedAtlas/finalbossblues-icons_full_16.png");
+
 pub fn embedded_atlas() -> Result<RgbaImage> {
-    image::load_from_memory(include_bytes!(
-        "../../../assets/embedAtlas/finalbossblues-icons_full_16.png"
-    ))
-    .map(|i| i.to_rgba8())
-    .map_err(|e| Error::Invalid(e.to_string()))
+    image::load_from_memory(EMBEDDED_ATLAS_PNG)
+        .map(|i| i.to_rgba8())
+        .map_err(|e| Error::Invalid(e.to_string()))
 }

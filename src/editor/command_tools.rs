@@ -54,6 +54,9 @@ pub(super) fn process(command: &str, cwd: Option<&std::path::Path>) -> Result<Co
 
 impl EditorApp {
     pub(super) fn run_manual_command(&mut self) {
+        if MAC_APP_STORE {
+            return;
+        }
         let Some(project) = &self.project else {
             return;
         };
@@ -77,6 +80,9 @@ impl EditorApp {
         }
     }
     pub(super) fn start_command(&mut self, command: String, cwd: Option<PathBuf>) {
+        if MAC_APP_STORE {
+            return;
+        }
         if self.command_result.is_some() {
             self.command_open = true;
             return;
@@ -325,6 +331,11 @@ mod tests {
         let mut app = EditorApp::empty();
         let ctx = egui::Context::default();
         app.start_command("python3 -c \"import os,time; os.write(1, bytes([114,101,97,100,121])); time.sleep(30)\"".into(),None);
+        if MAC_APP_STORE {
+            assert!(app.command_result.is_none());
+            assert!(!app.command_open);
+            return;
+        }
         let deadline = Instant::now() + std::time::Duration::from_secs(2);
         while app.command_output.is_empty() && Instant::now() < deadline {
             app.poll_command(&ctx);

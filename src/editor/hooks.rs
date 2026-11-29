@@ -52,7 +52,11 @@ impl EditorApp {
         cwd: Option<PathBuf>,
         continuation: Continuation,
     ) {
-        let Some(project) = self.project.as_ref().filter(|_| !commands.is_empty()) else {
+        let Some(project) = self
+            .project
+            .as_ref()
+            .filter(|_| !MAC_APP_STORE && !commands.is_empty())
+        else {
             self.hook_continuation(ctx, continuation);
             return;
         };
@@ -298,6 +302,10 @@ mod tests {
             None,
             Continuation::None,
         );
+        if MAC_APP_STORE {
+            assert!(app.hook_flow.is_none() && app.command_result.is_none());
+            return;
+        }
         assert!(app.hook_flow.is_some());
         other.set_trust(&iid, Some(false)).unwrap();
         app.command_open = false;

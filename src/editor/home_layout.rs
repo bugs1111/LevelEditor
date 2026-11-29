@@ -482,28 +482,32 @@ impl EditorApp {
         let deepnight = footer_item(129., 111., 40.);
         let ldtk_icon = footer_item(258., 38., 38.);
         let ldtk_wordmark = footer_item(300., 69., 40.);
-        for (id, bytes, rect) in [
-            (
-                "home-pixem",
-                include_bytes!("../../assets/img/pixem_games.png").as_slice(),
-                studio,
-            ),
+        let studio_logo = (
+            "home-pixem",
+            include_bytes!("../../assets/img/pixem_games.png").as_slice(),
+            studio,
+        );
+        let upstream_logos = [
+            #[cfg(not(all(target_os = "macos", feature = "mac-app-store")))]
             (
                 "home-deepnight",
                 include_bytes!("../../assets/img/deepnight.png").as_slice(),
                 deepnight,
             ),
+            #[cfg(not(all(target_os = "macos", feature = "mac-app-store")))]
             (
                 "home-ldtk-icon",
                 include_bytes!("../../assets/appIcon.png").as_slice(),
                 ldtk_icon,
             ),
+            #[cfg(not(all(target_os = "macos", feature = "mac-app-store")))]
             (
                 "home-logo",
                 include_bytes!("../../assets/img/LDtk-shine-1024.png").as_slice(),
                 ldtk_wordmark,
             ),
-        ] {
+        ];
+        for (id, bytes, rect) in std::iter::once(studio_logo).chain(upstream_logos) {
             if let Some(texture) = self.assets.builtin(ctx, id, bytes) {
                 paint_contained(
                     parent.painter(),
@@ -513,14 +517,29 @@ impl EditorApp {
                 );
             }
         }
-        for (rect, id, url) in [
-            (deepnight, "deepnight-link", "https://deepnight.net"),
+        for (rect, id, url, credit) in [
+            (
+                deepnight,
+                "deepnight-link",
+                "https://deepnight.net",
+                "Deepnight Games",
+            ),
             (
                 ldtk_icon.union(ldtk_wordmark),
                 "ldtk-link",
                 "https://ldtk.io",
+                "LDtk",
             ),
         ] {
+            if MAC_APP_STORE {
+                parent.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    credit,
+                    FontId::proportional(14. * scale),
+                    theme::ACCENT,
+                );
+            }
             if parent
                 .interact(rect, parent.id().with(id), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1117,6 +1136,12 @@ impl EditorApp {
                     let (header,_)=ui.allocate_exact_size(egui::vec2(700.,344.),Sense::hover());
                     let header=Rect::from_min_max(header.min-egui::vec2(20.,20.),header.max+egui::vec2(20.,0.));
                     ui.painter().rect_filled(header,8.,Color32::BLACK);
+                    #[cfg(all(target_os = "macos", feature = "mac-app-store"))]
+                    ui.painter().text(
+                        header.center(), egui::Align2::CENTER_CENTER, "LDtk by Sébastien Bénard",
+                        FontId::new(30., egui::FontFamily::Name("heading".into())), theme::ACCENT,
+                    );
+                    #[cfg(not(all(target_os = "macos", feature = "mac-app-store")))]
                     if let Some(texture)=self.assets.builtin(ctx,"home-deepnight",include_bytes!("../../assets/img/deepnight.png")) {
                         paint_contained(ui.painter(),&texture,header.shrink2(egui::vec2(64.,32.)),egui::Align2::CENTER_CENTER);
                     }
@@ -1285,6 +1310,10 @@ mod tests {
         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text)
             if text.galley.text() == "Level Editor"
                 && text.galley.job.sections[0].format.font_id.family == egui::FontFamily::Name("heading".into()))));
+        if MAC_APP_STORE {
+            assert!(text_rect(&output, "Deepnight Games").top() > 810.);
+            assert!(text_rect(&output, "LDtk").top() > 810.);
+        }
         let logos = [
             (
                 "home-pixem",
@@ -1303,6 +1332,8 @@ mod tests {
                 include_bytes!("../../assets/img/LDtk-shine-1024.png").as_slice(),
             ),
         ]
+        .into_iter()
+        .take(if MAC_APP_STORE { 1 } else { 4 })
         .map(|(id, bytes)| {
             let texture = app.assets.builtin(&ctx, id, bytes).unwrap();
             output
@@ -1315,7 +1346,8 @@ mod tests {
                     _ => None,
                 })
                 .expect("branding texture should be painted")
-        });
+        })
+        .collect::<Vec<_>>();
         assert!(
             logos
                 .windows(2)

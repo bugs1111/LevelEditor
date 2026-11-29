@@ -135,7 +135,7 @@ fn default_tileset_row_opens_the_library_and_reports_bound_tile_size() {
     app.panel = Some(Panel::Layers);
     frame(&mut app, &ctx, vec![]);
     let out = frame(&mut app, &ctx, vec![]);
-    let picker = label(&out, "⚙ Internal icons");
+    let picker = label(&out, source_controls::EMBEDDED_ICONS_LABEL);
     let size = label(&out, "16px tiles");
     assert!(size.left() > picker.right());
     assert!((size.center().y - picker.center().y).abs() <= 2.);
@@ -194,8 +194,13 @@ fn tileset_picker_groups_multitag_atlases_without_selecting_headings() {
         label(&closed, "-- Tileset required --").center(),
     );
     let opened = frame(&mut app, &ctx, vec![]);
-    let [untagged, city, forest, integrated] =
-        ["Untagged", "City", "forest", "Integrated LDtk tilesets"].map(|name| label(&opened, name));
+    let [untagged, city, forest, integrated] = [
+        "Untagged",
+        "City",
+        "forest",
+        source_controls::EMBEDDED_TILESETS_LABEL,
+    ]
+    .map(|name| label(&opened, name));
     let canopy_rows = labels(&opened, "Canopy");
     assert_eq!(canopy_rows.len(), 2);
     assert!(untagged.top() < city.top() && city.top() < canopy_rows[0].top());
@@ -242,7 +247,7 @@ fn layer_tileset_pickers_create_internal_icons_once_and_undo_assignment() {
         let closed = frame(app, &ctx, vec![]);
         click(app, &ctx, label(&closed, placeholder).center());
         let opened = frame(app, &ctx, vec![]);
-        let icons = labels(&opened, "⚙ Internal icons");
+        let icons = labels(&opened, source_controls::EMBEDDED_ICONS_LABEL);
         assert_eq!(icons.len(), 1);
         click(app, &ctx, icons[0].center());
         layer(app, uid)["tilesetDefUid"].as_i64().unwrap()
@@ -452,7 +457,11 @@ fn intgrid_icon_tileset_picker_groups_atlases_and_clears_old_icons() {
     let before = project.json.clone();
     frame(&mut app, &ctx, vec![]);
     let out = frame(&mut app, &ctx, vec![]);
-    click(&mut app, &ctx, label(&out, "⚙ Internal icons").center());
+    click(
+        &mut app,
+        &ctx,
+        label(&out, source_controls::EMBEDDED_ICONS_LABEL).center(),
+    );
     let opened = frame(&mut app, &ctx, vec![]);
     assert!(label(&opened, "Untagged").top() < label(&opened, "icons").top());
     click(&mut app, &ctx, label(&opened, "Replacement").center());

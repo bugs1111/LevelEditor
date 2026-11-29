@@ -963,9 +963,10 @@ fn enum_icon(project: &Project, definition: &Value, value: &Value) -> Option<egu
         return None;
     }
     let image = if tileset["embedAtlas"].as_str().is_some() {
-        egui::Image::new(egui::include_image!(
-            "../../assets/embedAtlas/finalbossblues-icons_full_16.png"
-        ))
+        egui::Image::from_bytes(
+            "bytes://embedded-icons.png",
+            ldtk_core::exports::EMBEDDED_ATLAS_PNG,
+        )
     } else {
         let path = project
             .path

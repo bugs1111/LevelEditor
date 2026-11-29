@@ -151,7 +151,7 @@ impl Updater {
             self.cancel();
         }
     }
-    #[cfg(test)]
+    #[cfg(all(test, not(all(target_os = "macos", feature = "mac-app-store"))))]
     pub(crate) fn ready_fixture() -> Self {
         let mut updater = Self::default();
         updater.set_ready(Prepared::fixture());
@@ -168,7 +168,7 @@ impl Updater {
         self.state = State::Ready(prepared.version.clone());
         self.prepared = Some(prepared);
     }
-    #[cfg(test)]
+    #[cfg(all(test, not(all(target_os = "macos", feature = "mac-app-store"))))]
     pub(crate) fn failed_fixture(error: &str) -> Self {
         let mut updater = Self::default();
         updater.state = State::Failed(error.into());

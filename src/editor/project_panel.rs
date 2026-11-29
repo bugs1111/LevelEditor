@@ -878,6 +878,13 @@ impl EditorApp {
     }
 
     pub(in crate::app) fn source_project_commands(&mut self, ui: &mut egui::Ui) {
+        if MAC_APP_STORE {
+            ui.label(locale::tr(
+                ui,
+                "Custom commands are unavailable in the Mac App Store build.",
+            ));
+            return;
+        }
         let project = self.project.as_ref().unwrap();
         let iid = text(&project.json, "iid", "").to_owned();
         let mut trust = self.settings.trust_state(&iid);
@@ -1485,6 +1492,14 @@ mod tests {
         let png = label(&output, "Export as PNG").unwrap();
         let row_step = png.center().y - separate_files.center().y;
         assert!((37. ..=42.).contains(&row_step), "row step is {row_step}px");
+        if MAC_APP_STORE {
+            label(
+                &output,
+                "Custom commands are unavailable in the Mac App Store build.",
+            )
+            .expect("store build explains why custom commands are unavailable");
+            return;
+        }
         let commands = label(&output, "Custom commands").unwrap();
         let add_command = egui::pos2(400., commands.center().y);
         fn action_rect(shape: &egui::Shape, center: egui::Pos2) -> Option<Rect> {
@@ -1528,7 +1543,11 @@ mod tests {
         for (before, after, distance) in [
             ("EXTRA FILES", "PROJECT SETTINGS", 217.),
             ("PROJECT SETTINGS", "USER CUSTOM COMMANDS", 217.),
-            ("USER CUSTOM COMMANDS", "WORKSPACE SETTINGS", 102.),
+            (
+                "USER CUSTOM COMMANDS",
+                "WORKSPACE SETTINGS",
+                if MAC_APP_STORE { 97. } else { 102. },
+            ),
         ] {
             let actual = section_top(after) - section_top(before);
             assert!(
@@ -2102,6 +2121,7 @@ mod tests {
         assert_eq!(app.project.as_ref().unwrap().json, before);
     }
 
+    #[cfg(not(all(target_os = "macos", feature = "mac-app-store")))]
     #[test]
     fn source_project_command_add_is_undoable() {
         let (mut app, ctx) = editor();
@@ -2167,6 +2187,7 @@ mod tests {
         assert_eq!(app.project.as_ref().unwrap().json, before);
     }
 
+    #[cfg(not(all(target_os = "macos", feature = "mac-app-store")))]
     #[test]
     fn source_project_command_trigger_can_be_filtered_and_selected() {
         let (mut app, ctx) = editor();
@@ -2200,6 +2221,7 @@ mod tests {
         assert!(!app.command_open);
     }
 
+    #[cfg(not(all(target_os = "macos", feature = "mac-app-store")))]
     #[test]
     fn source_project_command_trust_controls_clear_the_decision_and_keep_the_prompt() {
         let (mut app, ctx) = editor();

@@ -399,6 +399,9 @@ impl EditorApp {
     }
 
     fn perform_project_write(&mut self, ctx: &egui::Context, write: ApplicationWrite) {
+        if !self.authorize_project_folder(write.path()) {
+            return;
+        }
         match write {
             ApplicationWrite::Save(path)
                 if self
@@ -810,6 +813,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(all(target_os = "macos", feature = "mac-app-store")))]
     fn block_before_save_commands(app: &mut EditorApp, ctx: &egui::Context) {
         assert!(app.hook_flow.is_some() && app.saving.is_none());
         frame(app, ctx, vec![]);
@@ -944,13 +948,17 @@ mod tests {
         frame(&mut app, &ctx, vec![]);
         let dialog = frame(&mut app, &ctx, vec![]);
 
-        assert_dialog_header(&dialog, "项目命令");
-        label(&dialog, "此项目包含自定义命令");
-        label(&dialog, "只允许运行来自可信项目的命令。");
-        label(&dialog, command);
-        label(&dialog, "允许项目命令");
-        label(&dialog, "取消");
-        click(&mut app, &ctx, label(&dialog, "阻止项目命令").center());
+        if MAC_APP_STORE {
+            assert!(app.hook_flow.is_none() && !app.command_open);
+        } else {
+            assert_dialog_header(&dialog, "项目命令");
+            label(&dialog, "此项目包含自定义命令");
+            label(&dialog, "只允许运行来自可信项目的命令。");
+            label(&dialog, command);
+            label(&dialog, "允许项目命令");
+            label(&dialog, "取消");
+            click(&mut app, &ctx, label(&dialog, "阻止项目命令").center());
+        }
         wait_for_save(&mut app, &ctx);
         assert!(!app.dirty && app.command_result.is_none());
         assert_eq!(
@@ -976,6 +984,11 @@ mod tests {
         theme::configure(&ctx);
         ctx.style_mut(|style| style.animation_time = 0.);
         app.run_command("echo sample".into(), None);
+        if MAC_APP_STORE {
+            assert!(app.hook_flow.is_none() && app.command_result.is_none() && !app.command_open);
+            assert_eq!(app.settings.trust_state(&iid), None);
+            return;
+        }
         frame(&mut app, &ctx, vec![]);
         let dialog = frame(&mut app, &ctx, vec![]);
         click(&mut app, &ctx, label(&dialog, "允许项目命令").center());
@@ -1684,6 +1697,7 @@ mod tests {
         }));
     }
 
+    #[cfg(not(all(target_os = "macos", feature = "mac-app-store")))]
     #[test]
     fn save_rechecks_the_document_after_waiting_for_before_save_commands() {
         let dir = tempfile::tempdir().unwrap();
@@ -1717,6 +1731,7 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), external_bytes);
     }
 
+    #[cfg(not(all(target_os = "macos", feature = "mac-app-store")))]
     #[test]
     fn save_as_rechecks_external_levels_at_the_destination() {
         let dir = tempfile::tempdir().unwrap();

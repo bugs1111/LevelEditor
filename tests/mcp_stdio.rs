@@ -1,3 +1,5 @@
+#![cfg(not(all(target_os = "macos", feature = "mac-app-store")))]
+
 use ldtk_core::Project;
 use serde_json::{Value, json};
 use std::fs;

@@ -37,6 +37,7 @@ use definition_clipboard::ClipTarget;
 use serde_json::json;
 const TILESET_MIN_LABEL_WIDTH: f32 = 110.;
 const EMBEDDED_TILESET_DESCRIPTION: &str = "This tileset is using an embedded image from LDtk and cannot be modified. The tileset was added to your project because an element (an Entity or an Enum) uses it.";
+const STORE_TILESET_NOTICE: &str = "Level Editor icons include CC0 tiles by Kenney and Kurt Gabriel Sotelo, plus original expressions and symbols. Projects that use legacy LDtk icons may display different artwork.";
 const ENUM_VALUE_SIZE: f32 = 32.;
 const ENUM_VALUE_SPACING: f32 = 3.;
 
@@ -73,8 +74,13 @@ fn embedded_tileset_notice(ui: &mut egui::Ui) {
     ui.spacing_mut().item_spacing.y = 0.;
     let card = egui::Frame::new().inner_margin(17).show(ui, |ui| {
         ui.set_width(ui.available_width());
+        let description = if MAC_APP_STORE {
+            STORE_TILESET_NOTICE
+        } else {
+            EMBEDDED_TILESET_DESCRIPTION
+        };
         ui.label(
-            RichText::new(locale::tr(ui, EMBEDDED_TILESET_DESCRIPTION))
+            RichText::new(locale::tr(ui, description))
                 .size(15.)
                 .color(Color32::WHITE),
         );
@@ -3992,10 +3998,15 @@ mod tests {
             (notice_border.x - 336.5).abs() < 0.5 && (notice_border.y - 153.5).abs() <= 3.,
             "notice starts at {notice_border:?}"
         );
+        let expected_notice = if MAC_APP_STORE {
+            STORE_TILESET_NOTICE
+        } else {
+            EMBEDDED_TILESET_DESCRIPTION
+        };
         assert!(
             out.shapes
                 .iter()
-                .any(|shape| { label(&shape.shape, EMBEDDED_TILESET_DESCRIPTION).is_some() })
+                .any(|shape| label(&shape.shape, expected_notice).is_some())
         );
         assert!(!out.shapes.iter().any(|shape| matches!(&shape.shape,
             egui::Shape::Text(text) if text.galley.text().starts_with("LICENSING:")
@@ -5129,8 +5140,14 @@ mod tests {
         let closed = frame(&mut app, vec![]);
         click(&mut app, label(&closed, "Plain"));
         let opened = frame(&mut app, vec![]);
-        assert!(label(&opened, "All tilesets").y < label(&opened, "Integrated LDtk tilesets").y);
-        click(&mut app, label(&opened, "⚙ Internal icons"));
+        assert!(
+            label(&opened, "All tilesets").y
+                < label(&opened, source_controls::EMBEDDED_TILESETS_LABEL).y
+        );
+        click(
+            &mut app,
+            label(&opened, source_controls::EMBEDDED_ICONS_LABEL),
+        );
         let project = app.project.as_ref().unwrap();
         let definition = &project.json["defs"]["enums"][0];
         let atlas = definition["iconTilesetUid"].as_i64().unwrap();
