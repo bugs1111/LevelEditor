@@ -26,7 +26,9 @@ impl EditorApp {
         };
         let (world, _) =
             self.canvas_pointer_pixels(project, key, rect, pointer, ui.ctx().pixels_per_point());
-        if ui.input(|input| input.modifiers.alt && !input.key_down(Key::Space)) {
+        if ui.input(|input| {
+            (self.picking_map_brush || input.modifiers.alt) && !input.key_down(Key::Space)
+        }) {
             self.entity_eraser_preview = false;
             self.draw_pick_preview(ui, rect, world);
             return;
@@ -244,7 +246,7 @@ impl EditorApp {
 
     fn draw_pick_preview(&mut self, ui: &egui::Ui, rect: Rect, world: [f32; 2]) {
         let ctx = ui.ctx();
-        if self.selection_contains_world(world) {
+        if !self.picking_map_brush && self.selection_contains_world(world) {
             ctx.set_cursor_icon(egui::CursorIcon::Grab);
             return;
         }
@@ -258,7 +260,11 @@ impl EditorApp {
         let Some(layer) = project.layer(key, index) else {
             return;
         };
-        ctx.set_cursor_icon(egui::CursorIcon::Grab);
+        ctx.set_cursor_icon(if self.picking_map_brush {
+            egui::CursorIcon::Crosshair
+        } else {
+            egui::CursorIcon::Grab
+        });
         let painter = ui.painter().with_clip_rect(rect);
         let grid = number(layer, "__gridSize", 16.).max(1.);
         let local = cell.map(|cell| cell as f32 * grid);

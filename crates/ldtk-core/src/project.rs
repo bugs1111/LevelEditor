@@ -198,6 +198,21 @@ fn project_template() -> &'static Value {
 }
 
 impl Project {
+    // Recursive LDtk visitors must leave opaque extension data to its own format handler.
+    pub(crate) fn native_root_values(&self) -> impl Iterator<Item = &Value> {
+        self.json
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, v)| (k != "levelEditor").then_some(v))
+    }
+    pub(crate) fn native_root_values_mut(&mut self) -> impl Iterator<Item = &mut Value> {
+        self.json
+            .as_object_mut()
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, v)| (k != "levelEditor").then_some(v))
+    }
     pub fn new() -> Self {
         let mut json = project_template().clone();
         json["iid"] = Value::String(uuid::Uuid::new_v4().to_string());
@@ -2641,7 +2656,11 @@ pub(crate) fn rebase_paths(value: &mut Value, old: &Path, new: &Path) -> Result<
         Value::Object(o) => {
             let is_level = o.contains_key("layerInstances") && o.contains_key("identifier");
             let file = is_file_path_field(o);
+            let project_root = o.contains_key("defs");
             for (k, v) in o {
+                if project_root && k == "levelEditor" {
+                    continue;
+                }
                 if matches!(
                     k.as_str(),
                     "relPath" | "externalRelPath" | "bgRelPath" | "__tilesetRelPath"

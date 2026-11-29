@@ -1219,8 +1219,8 @@ impl EditorApp {
             ui.horizontal(|ui| {
                 let (bar, _) =
                     ui.allocate_exact_size(egui::vec2(SIDEBAR_WIDTH - 2., 36.), Sense::hover());
-                // Chromium lays out the ten equal flex children in 1/64-point units.
-                let width = (bar.width() * 64. / 10.).floor() / 64.;
+                // Chromium lays out equal-width toolbar slots in 1/64-point units.
+                let width = (bar.width() * 64. / 11.).floor() / 64.;
                 let slot = |index| {
                     Rect::from_min_size(
                         bar.min + egui::vec2(index as f32 * width, 0.),
@@ -1237,6 +1237,7 @@ impl EditorApp {
                             | Panel::Entities
                             | Panel::Enums
                             | Panel::Tilesets
+                            | Panel::TileAnimations
                             | Panel::Help
                     )
                 });
@@ -1304,6 +1305,13 @@ impl EditorApp {
                         orange,
                         "Tilesets",
                         &["T"][..],
+                    ),
+                    (
+                        Panel::TileAnimations,
+                        egui::include_image!("../../assets/icons/tileAnimation.svg"),
+                        orange,
+                        "Tile animations",
+                        &[][..],
                     ),
                     (
                         Panel::Help,
@@ -1376,7 +1384,7 @@ impl EditorApp {
                 }
                 if toolbar_button(
                     ui,
-                    slot(9),
+                    slot(10),
                     egui::include_image!("../../assets/icons/exit.svg"),
                     (CLOSE_TOOLBAR_COLOR, theme::LIGHT),
                     if linked.is_some() {
@@ -1796,6 +1804,13 @@ impl EditorApp {
                         &[][..],
                         5,
                     ),
+                    (
+                        egui::include_image!("../../assets/icons/tileAnimation.svg"),
+                        self.settings.bool("previewTileAnimations"),
+                        "Preview tile animations",
+                        &[][..],
+                        6,
+                    ),
                 ] {
                     if canvas_option(ui, source, enabled, action != 5 || tiles, true, tip, keys)
                     .clicked()
@@ -1809,7 +1824,8 @@ impl EditorApp {
                             2 => self.set_details(!self.details),
                             3 => self.set_single_layer_mode(!self.single_layer),
                             4 => self.set_auto_layer_rendering(!self.render_auto, false),
-                            _ => self.set_tile_enum_overlays(!self.tile_tags),
+                            5 => self.set_tile_enum_overlays(!self.tile_tags),
+                            _ => self.set_tile_animation_preview(ctx, !self.settings.bool("previewTileAnimations")),
                         }
                     }
                 }
@@ -2906,7 +2922,7 @@ mod tests {
                         _ => None,
                     })
                     .collect::<Vec<_>>();
-                if icons.len() == 10 {
+                if icons.len() == 11 {
                     break icons;
                 }
                 assert!(
@@ -2916,22 +2932,25 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(2));
             }
         };
-        let icons = icon_bounds(&mut app);
-        assert_eq!(
-            icons[0],
-            Rect::from_min_max(egui::pos2(5., 9.), egui::pos2(25., 28.))
-        );
-        assert_eq!(icons[2].min, egui::pos2(64., 8.));
-        assert_eq!(icons[7].min, egui::pos2(213., 8.));
-
-        ctx.set_pixels_per_point(2.);
-        let icons = icon_bounds(&mut app);
-        assert_eq!(
-            icons[0],
-            Rect::from_min_max(egui::pos2(5., 8.5), egui::pos2(25., 27.))
-        );
-        assert_eq!(icons[2].min, egui::pos2(64.5, 8.));
-        assert_eq!(icons[7].min, egui::pos2(213.5, 8.));
+        for scale in [1., 2.] {
+            ctx.set_pixels_per_point(scale);
+            let icons = icon_bounds(&mut app);
+            for (index, icon) in icons.iter().enumerate() {
+                let slot_center = (index as f32 + 0.5) * (SIDEBAR_WIDTH - 2.) / 11.;
+                assert!((icon.center().x - slot_center).abs() <= 1.);
+            }
+            // The project bitmap is wider than it is tall, and its top snaps
+            // independently of its height on standard and Retina displays.
+            assert_eq!(icons[0].width(), 20.);
+            if scale == 1. {
+                assert_eq!((icons[0].top(), icons[0].bottom()), (9., 28.));
+            } else {
+                assert_eq!((icons[0].top(), icons[0].bottom()), (8.5, 27.));
+            }
+            for icon in [icons[0], icons[2], icons[8]] {
+                assert_eq!(icon.min, icon.min.round_to_pixels(scale));
+            }
+        }
     }
 
     #[test]
@@ -3033,13 +3052,14 @@ mod tests {
             Panel::Entities,
             Panel::Enums,
             Panel::Tilesets,
+            Panel::TileAnimations,
             Panel::Help,
             Panel::Settings,
         ]
         .into_iter()
         .enumerate()
         {
-            let pos = egui::pos2(index as f32 * 30. + 15., 18.);
+            let pos = egui::pos2((index as f32 + 0.5) * (SIDEBAR_WIDTH - 2.) / 11., 18.);
             app_click(&mut app, &ctx, pos);
             app_frame(&mut app, &ctx, vec![]);
             assert_eq!(app.panel, Some(panel), "toolbar {panel:?}");

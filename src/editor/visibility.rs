@@ -85,6 +85,17 @@ impl EditorApp {
         self.notify_canvas_switch("Tile enum overlay: {state}", value);
     }
 
+    pub(super) fn set_tile_animation_preview(&mut self, ctx: &egui::Context, enabled: bool) {
+        if self.settings.bool("previewTileAnimations") != enabled {
+            self.animation_started_at = enabled.then(|| ctx.input(|i| i.time));
+            if !enabled {
+                self.animation_cache = None;
+            }
+            self.save_canvas_option("previewTileAnimations", enabled);
+            ctx.request_repaint();
+        }
+    }
+
     pub(super) fn set_auto_layer_rendering(&mut self, value: bool, notify: bool) {
         self.render_auto = value;
         if notify {
@@ -266,6 +277,101 @@ impl EditorApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn map_preview_keeps_its_clock_across_paint_and_rebuilds_definitions_after_edits() {
+        let ctx = egui::Context::default();
+        let mut app = EditorApp::empty();
+        let mut project = Project::new();
+        let key = project.level_keys()[0];
+        project.add_layer("Paint", "IntGrid", 16).unwrap();
+        app.set_project(project);
+        assert!(!app.settings.bool("previewTileAnimations"));
+        let render = |app: &mut EditorApp, time| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ctx| {
+                    let painter = ctx.layer_painter(egui::LayerId::background());
+                    app.draw_project_canvas(
+                        ctx,
+                        &painter,
+                        Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.)),
+                        key,
+                    );
+                },
+            );
+        };
+        render(&mut app, 10.);
+        assert!(app.animation_cache.is_none());
+        app.set_tile_animation_preview(&ctx, true);
+        assert!(!app.dirty);
+        render(&mut app, 11.);
+        assert_eq!(app.animation_started_at, Some(10.));
+        assert!(app.animation_cache.is_some());
+        app.edit_level("Paint", key, |p| p.paint_int_grid(key, 0, 1, 1, 1));
+        assert!(app.animation_cache.is_some());
+        app.edit("Definitions", |p| p.add_layer("Water", "Tiles", 16));
+        assert!(app.animation_cache.is_none());
+        render(&mut app, 12.);
+        assert_eq!(app.animation_started_at, Some(10.));
+        app.set_tile_animation_preview(&ctx, false);
+        assert!(app.animation_started_at.is_none());
+        assert!(app.animation_cache.is_none());
+    }
+
+    #[test]
+    fn pick_and_paint_on_a_playing_tile_keep_its_base_id_and_flip() {
+        let ctx = egui::Context::default();
+        let mut app = EditorApp::empty();
+        let mut p = Project::new();
+        let key = p.level_keys()[0];
+        let layer = p.add_layer("Water", "Tiles", 16).unwrap();
+        let atlas = p
+            .add_tileset(std::path::Path::new("water.png"), 16, 64, 16)
+            .unwrap();
+        p.assign_tileset(layer, atlas).unwrap();
+        p.paint_tile(key, 0, 0, 0, 2, [32, 0], 1, false).unwrap();
+        p.json["levelEditor"] = serde_json::json!({"version":1,"tileAnimations":[
+            {"tilesetUid":atlas, "baseTileId":2, "startMode":"Sync", "frames":[{"tileId":3,"durationMs":100}]}
+        ]});
+        app.set_project(p);
+        app.set_tile_animation_preview(&ctx, true);
+        let path = canvas::asset_path(app.project.as_ref().unwrap(), "water.png");
+        app.assets
+            .store_file_image(&ctx, &path, image::RgbaImage::new(64, 16))
+            .unwrap();
+        let _ = ctx.run(Default::default(), |ctx| {
+            let painter = ctx.layer_painter(egui::LayerId::background());
+            app.draw_project_canvas(
+                ctx,
+                &painter,
+                Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.)),
+                key,
+            );
+        });
+        assert!(app.select_element_at([8., 8.], false, None));
+        assert_eq!(app.selected_tile_ids_for(atlas), [2]);
+        assert_eq!(app.flips, 1);
+        app.paint_cells(&[[1, 0]], false);
+        let tiles = app.project.as_ref().unwrap().layer(key, 0).unwrap()["gridTiles"]
+            .as_array()
+            .unwrap();
+        let painted = tiles
+            .iter()
+            .find(|t| t["px"] == serde_json::json!([16, 0]))
+            .unwrap();
+        assert_eq!(
+            (&painted["t"], &painted["src"], &painted["f"]),
+            (
+                &serde_json::json!(2),
+                &serde_json::json!([32, 0]),
+                &serde_json::json!(1)
+            )
+        );
+    }
+
     #[test]
     fn persisted_hidden_layers_can_be_shown_without_hiding_other_levels() {
         let mut p = Project::new();

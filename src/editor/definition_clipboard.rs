@@ -20,6 +20,16 @@ fn definition_removal_id() -> egui::Id {
 fn definition_removal_warning(project: &Project, kind: &str, uid: i64) -> Option<&'static str> {
     let defs = &project.json["defs"];
     match kind {
+        "tilesets" => {
+            let catalog = project.tile_animations();
+            if catalog.has_unknown_references(uid) {
+                Some(resources::UNKNOWN_ANIMATION_WARNING)
+            } else if catalog.animations.iter().any(|a| a.tileset_uid == uid) {
+                Some("Deleting this tileset also removes its tile animations.")
+            } else {
+                None
+            }
+        }
         "layers"
             if defs["layers"]
                 .as_array()
@@ -70,6 +80,9 @@ pub(super) enum ClipTarget {
 }
 
 impl ClipTarget {
+    fn omits_unknown_animations(&self, p: &Project) -> bool {
+        matches!(self, Self::Definition {kind,uid:Some(uid)} if kind=="tilesets" && p.tile_animations().has_unknown_references(*uid))
+    }
     fn accepts_clipboard(&self, kind: ClipboardKind) -> bool {
         match self {
             Self::Rule { rule, .. } => {
@@ -236,6 +249,7 @@ impl EditorApp {
         let Some(p) = self.project.as_ref() else {
             return;
         };
+        let partial = target.omits_unknown_animations(p);
         let result = match target {
             ClipTarget::Definition {
                 kind,
@@ -251,7 +265,11 @@ impl EditorApp {
         }) {
             Ok((raw, name)) => {
                 ctx.copy_text(raw);
-                self.status.clear();
+                self.status = if partial {
+                    resources::PARTIAL_ANIMATION_COPY.into()
+                } else {
+                    String::new()
+                };
                 self.status_error = false;
                 self.report_canvas_notice(notifications::CanvasNotice::ClipboardCopied(name));
                 if cut {
@@ -279,11 +297,17 @@ impl EditorApp {
             };
             ctx.data_mut(|data| data.insert_temp(definition_removal_id(), pending));
         } else {
-            self.remove_definition_from_editor(ctx, kind, uid);
+            self.remove_definition_from_editor(ctx, kind, uid, false);
         }
     }
 
-    fn remove_definition_from_editor(&mut self, ctx: &egui::Context, kind: &str, uid: i64) {
+    fn remove_definition_from_editor(
+        &mut self,
+        ctx: &egui::Context,
+        kind: &str,
+        uid: i64,
+        confirmed: bool,
+    ) {
         let Some(project) = self.project.as_ref() else {
             return;
         };
@@ -303,7 +327,9 @@ impl EditorApp {
         };
         let title = locale::format_ctx(ctx, label, &[("name", text(definition, "identifier", ""))]);
         if self
-            .edit_recoverable(&title, |p| p.remove_definition(kind, uid))
+            .edit_recoverable(&title, |p| {
+                p.remove_definition_with_animation_loss(kind, uid, confirmed)
+            })
             .is_some()
         {
             let first = self
@@ -386,7 +412,7 @@ impl EditorApp {
             ctx.data_mut(|data| data.remove::<DefinitionRemoval>(id));
         }
         if confirm && !cancel {
-            self.remove_definition_from_editor(ctx, &pending.kind, pending.uid);
+            self.remove_definition_from_editor(ctx, &pending.kind, pending.uid, true);
         }
     }
 
@@ -438,13 +464,13 @@ impl EditorApp {
         self.clipboard_apply(target, &data);
     }
 
-    fn clipboard_apply(&mut self, target: &ClipTarget, data: &ClipboardData) {
+    fn clipboard_apply(&mut self, target: &ClipTarget, data: &ClipboardData) -> bool {
         let result = match target {
             ClipTarget::Definition { uid, .. } => {
                 if !target.accepts_clipboard(data.kind) {
                     self.status = "Clipboard type does not match this definition list".into();
                     self.status_error = true;
-                    return;
+                    return false;
                 }
                 self.edit("Definition pasted", |p| p.paste_definition(data, *uid))
             }
@@ -453,7 +479,7 @@ impl EditorApp {
             }),
             ClipTarget::Rule { layer, group, rule } => {
                 if !target.accepts_clipboard(data.kind) {
-                    return;
+                    return false;
                 }
                 let after = if data.kind == ClipboardKind::RuleGroup {
                     Some(*group)
@@ -484,6 +510,7 @@ impl EditorApp {
                 }
             }
         }
+        result.is_some()
     }
     pub(super) fn clipboard_duplicate(&mut self, target: &ClipTarget) {
         if self.clipboard_is_embedded_tileset(target) {
@@ -492,6 +519,7 @@ impl EditorApp {
         let Some(p) = self.project.as_ref() else {
             return;
         };
+        let partial = target.omits_unknown_animations(p);
         let data = match target {
             ClipTarget::Definition {
                 kind,
@@ -501,8 +529,9 @@ impl EditorApp {
             ClipTarget::Rule { layer, group, rule } => p.copy_auto_rule(*layer, *group, *rule),
             _ => return,
         };
-        if let Ok(data) = data {
-            self.clipboard_apply(target, &data);
+        let Ok(data) = data else { return };
+        if self.clipboard_apply(target, &data) && partial {
+            self.status = resources::PARTIAL_ANIMATION_COPY.into();
         }
     }
     pub(super) fn definition_list_paste_menu(&mut self, ui: &mut egui::Ui, target: ClipTarget) {
@@ -778,6 +807,68 @@ impl EditorApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unknown_tileset_cut_and_duplicate_warn_and_delete_only_known_records() {
+        let mut p = Project::new();
+        let uid = p
+            .add_tileset(std::path::Path::new("water.png"), 16, 32, 16)
+            .unwrap();
+        let known = serde_json::json!({"tilesetUid":uid,"baseTileId":0,"startMode":"Sync","frames":[{"tileId":1,"durationMs":100}]});
+        let opaque = serde_json::json!({"tilesetUid":uid,"baseTileId":1,"startMode":"Future"});
+        p.json["levelEditor"] = serde_json::json!({"version":1,"tileAnimations":[known,opaque]});
+        let mut app = EditorApp::empty();
+        app.set_project(p);
+        let ctx = egui::Context::default();
+        let target = ClipTarget::Definition {
+            kind: "tilesets".into(),
+            uid: Some(uid),
+        };
+        app.clipboard_duplicate(&target);
+        assert_eq!(app.status, resources::PARTIAL_ANIMATION_COPY);
+        let copy = app.definition_uid.unwrap();
+        assert_ne!(copy, uid);
+        let before = app.project.as_ref().unwrap().json.clone();
+        let _ = ctx.run(Default::default(), |ctx| {
+            app.clipboard_copy(ctx, &target, true)
+        });
+        let pending = ctx
+            .data(|d| d.get_temp::<DefinitionRemoval>(definition_removal_id()))
+            .unwrap();
+        assert_eq!(pending.warning, resources::UNKNOWN_ANIMATION_WARNING);
+        assert_eq!(app.project.as_ref().unwrap().json, before);
+        let render = |app: &mut EditorApp, key: Option<Key>| {
+            let events = key
+                .map(|key| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                })
+                .into_iter()
+                .collect();
+            let _ = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.definition_removal_dialog(ctx),
+            );
+        };
+        render(&mut app, None);
+        render(&mut app, Some(Key::Escape));
+        assert_eq!(app.project.as_ref().unwrap().json, before);
+        app.request_definition_removal(&ctx, "tilesets", uid);
+        render(&mut app, None);
+        render(&mut app, Some(Key::Enter));
+        let p = app.project.as_mut().unwrap();
+        assert!(p.tileset(uid).is_none());
+        assert_eq!(p.json["levelEditor"]["tileAnimations"][0], opaque);
+        assert_eq!(p.tile_animations().animations[0].tileset_uid, copy);
+        assert!(app.history.undo(p));
+        assert_eq!(p.json, before);
+    }
 
     #[test]
     fn cutting_a_linked_intgrid_copies_before_changing_the_project() {

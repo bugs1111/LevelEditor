@@ -1461,7 +1461,7 @@ pub(in crate::app) fn select_popup(
     select_popup_contents(response, id, selected, options, false).map(|(index, _)| index)
 }
 
-pub(super) fn searchable_select_button(
+pub(in crate::app) fn searchable_select_button(
     ui: &mut egui::Ui,
     width: f32,
     title: &str,

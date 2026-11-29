@@ -3,6 +3,9 @@ use crate::autotile::{tidy_auto_rule_group, tidy_layer_auto_rules, tidy_rule};
 use crate::workflow::{alloc_uid, alloc_uids, assign_rule_uids};
 use crate::{Error, Project, Result};
 use serde_json::{Value, json};
+
+const TILESET_ATTACHMENT: &str = "__levelEditorClipboard";
+const TILE_ANIMATIONS_V1: &str = "TileAnimationsV1";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipboardKind {
     Rule,
@@ -256,6 +259,22 @@ impl Project {
             let source = self.auto_rule_source_values(&value);
             tidy_layer_auto_rules(&mut value, Some(&source));
         }
+        if clip == ClipboardKind::TilesetDef {
+            let animations: Vec<_> = self
+                .tile_animations()
+                .animations
+                .into_iter()
+                .filter(|a| a.tileset_uid == uid)
+                .collect();
+            if !animations.is_empty() || value[TILESET_ATTACHMENT]["type"] == TILE_ANIMATIONS_V1 {
+                // Preserve the original definition even if an external tool uses this key.
+                let mut attachment = json!({"type":TILE_ANIMATIONS_V1, "animations":animations});
+                if let Some(original) = value.as_object_mut().unwrap().remove(TILESET_ATTACHMENT) {
+                    attachment["original"] = original;
+                }
+                value[TILESET_ATTACHMENT] = attachment;
+            }
+        }
         Ok(ClipboardData { kind: clip, value })
     }
     pub fn paste_definition(&mut self, data: &ClipboardData, after: Option<i64>) -> Result<i64> {
@@ -264,7 +283,23 @@ impl Project {
                 .kind
                 .definition_list()
                 .ok_or_else(|| invalid("clipboard does not contain a definition"))?;
-            validate_dependencies(p, &data.value)?;
+            let mut copy = data.value.clone();
+            let attachment = if data.kind == ClipboardKind::TilesetDef
+                && copy[TILESET_ATTACHMENT]["type"] == TILE_ANIMATIONS_V1
+            {
+                let mut attachment = copy
+                    .as_object_mut()
+                    .unwrap()
+                    .remove(TILESET_ATTACHMENT)
+                    .unwrap();
+                if let Some(original) = attachment.as_object_mut().unwrap().remove("original") {
+                    copy[TILESET_ATTACHMENT] = original;
+                }
+                Some(attachment)
+            } else {
+                None
+            };
+            validate_dependencies(p, &copy)?;
             let defs = p.json["defs"][kind]
                 .as_array()
                 .ok_or_else(|| invalid("definition list missing"))?;
@@ -283,7 +318,6 @@ impl Project {
                 &names,
                 p.json["identifierStyle"].as_str().unwrap_or("Capitalize"),
             );
-            let mut copy = data.value.clone();
             let uid = if kind == "layers" {
                 p.add_layer(
                     &name,
@@ -331,6 +365,28 @@ impl Project {
                     .position(|d| d["uid"] == uid)
                     .expect("new layer");
                 p.reorder_layer(uid, index)?;
+            }
+            if let Some(attachment) = attachment {
+                let records = attachment["animations"]
+                    .as_array()
+                    .ok_or_else(|| invalid("invalid clipboard animation list"))?;
+                let source = data.value["uid"]
+                    .as_i64()
+                    .ok_or_else(|| invalid("clipboard tileset UID missing"))?;
+                let mut bases = std::collections::HashSet::new();
+                for raw in records {
+                    let mut animation: crate::TileAnimation = serde::Deserialize::deserialize(raw)
+                        .map_err(|e| Error::Invalid(format!("invalid clipboard animation: {e}")))?;
+                    if animation.tileset_uid != source
+                        || animation.frames.is_empty()
+                        || !bases.insert(animation.base_tile_id)
+                        || json!(animation) != *raw
+                    {
+                        return Err(invalid("invalid clipboard tile animation"));
+                    }
+                    animation.tileset_uid = uid;
+                    p.set_tile_animation(&animation)?;
+                }
             }
             p.refresh_auto_and_derived()?;
             Ok(uid)

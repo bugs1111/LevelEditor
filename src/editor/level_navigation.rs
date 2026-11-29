@@ -28,6 +28,7 @@ impl EditorApp {
         self.selection_group = None;
         self.stamp = None;
         self.hidden.clear();
+        self.picking_map_brush = false;
         self.point_pick = None;
         if matches!(self.panel, Some(Panel::Entity | Panel::Rules)) {
             self.panel = None;
@@ -130,6 +131,7 @@ impl EditorApp {
         if self.world == world {
             return;
         }
+        self.picking_map_brush = false;
         self.world = world;
         self.level_form_depth_override = None;
         self.world_hover = None;
@@ -184,6 +186,7 @@ impl EditorApp {
         if self.defer_ui_action(&ctx, ui_commit::DeferredUiAction::Panel(panel)) {
             return;
         }
+        self.picking_map_brush = false;
         // Opening a source modal stops the Point tool, while reference picking can span panels.
         if self.picking_point_in_level_panel()
             || self.picking_point() && panel.is_some_and(|panel| panel != Panel::Entity)
@@ -211,6 +214,7 @@ impl EditorApp {
                     | Panel::Entities
                     | Panel::Enums
                     | Panel::Tilesets
+                    | Panel::TileAnimations
                     | Panel::Help
                     | Panel::World
                     | Panel::Fields

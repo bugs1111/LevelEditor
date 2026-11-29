@@ -13,13 +13,14 @@ mod naming;
 mod project;
 mod selection;
 mod selection_group;
+mod tile_animation;
 mod workflow;
 
 pub use autotile::{
     DeferredAutoLayers, auto_rule_pattern_is_symmetric, auto_rule_perlin_value,
     trim_auto_rule_pattern,
 };
-pub use definitions::{BakeMode, TilesetRemap};
+pub use definitions::{AnimationRemapRisk, BakeMode, TilesetRemap};
 pub use edit::{EntityPlacement, TilePaint};
 pub use field_edit::FieldArrayEdit;
 pub use history::History;
@@ -28,6 +29,9 @@ pub use project::{
     SaveStage,
 };
 pub use selection_group::{SelectionDragReport, selection_group_is_entity_only};
+pub use tile_animation::{
+    AnimationDiagnostic, AnimationFrame, Direction, StartMode, TileAnimation, TileAnimations,
+};
 pub use workflow::{constrained_entity_size, snapped_entity_position};
 
 #[derive(Debug, thiserror::Error)]

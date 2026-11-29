@@ -1,3 +1,5 @@
+#[path = "render_animation.rs"]
+pub(crate) mod animation;
 #[path = "render_blur.rs"]
 mod blur;
 pub fn configure_gpu(state: Option<&eframe::egui_wgpu::RenderState>) {
@@ -298,6 +300,7 @@ pub struct RenderOptions<'a> {
     pub rulers: bool,
     pub guides: bool,
     pub(crate) async_paint: Option<&'a AsyncPaintPreview>,
+    pub(crate) tile_animation: Option<(&'a animation::AnimationCache, f64)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -524,6 +527,7 @@ pub(super) struct Scene<'a> {
     pub assets: &'a mut Assets,
     entity_index: fields::EntityIndex<'a>,
     file_states: std::cell::RefCell<std::collections::HashMap<PathBuf, bool>>,
+    next_tile_change_ms: Option<f64>,
 }
 impl Scene<'_> {
     fn world_background(&mut self, painter: &Painter) {
@@ -1181,6 +1185,21 @@ impl Scene<'_> {
         let mut mesh = Mesh::with_texture(texture.id());
         let mut count = 0;
         let tile_groups = [values(&layer["autoLayerTiles"]), grid_tiles];
+        let animations = self.options.tile_animation.and_then(|(cache, clock_ms)| {
+            if self.options.world
+                || !painter.is_visible()
+                || self.layer_alpha(layer, def, active) <= 0.
+            {
+                return None;
+            }
+            Some((cache.atlases.get(&uid?)?, clock_ms))
+        });
+        let columns = tileset["__cWid"].as_i64().unwrap_or(1).max(1);
+        let stride = tile_size + number(tileset, "spacing", 0.);
+        let padding = number(tileset, "padding", 0.);
+        let level_uid = level["uid"].as_i64().unwrap_or(0);
+        let layer_uid = layer["layerDefUid"].as_i64().unwrap_or(0);
+        let grid_px = layer["__gridSize"].as_i64().unwrap_or(16).max(1);
         let base_tint = self.tile_base_tint(!active);
         let tag_opacity = if self.options.tile_tags { 0.5 } else { 1. };
         let mut opaque_tint = None;
@@ -1274,13 +1293,31 @@ impl Scene<'_> {
                         _ => (),
                     }
                 }
-                let [min, max] = tile_uv(source, [tile_size; 2], atlas, flips);
                 let tint = if opacity == 1. {
                     *opaque_tint
                         .get_or_insert_with(|| base_tint.gamma_multiply(alpha * tag_opacity))
                 } else {
                     base_tint.gamma_multiply(alpha * opacity * tag_opacity)
                 };
+                if let Some((definitions, clock_ms)) = animations
+                    && tint.a() > 0
+                    && let Some(timeline) = tile["t"].as_i64().and_then(|id| definitions.get(&id))
+                    && dst.intersect(clip).is_positive()
+                {
+                    // Use the final layer-local anchor, including any per-rule pixel offset.
+                    let cell =
+                        [0, 1].map(|axis| anchor[axis].as_i64().unwrap_or(0).div_euclid(grid_px));
+                    let sample = timeline.sample(clock_ms, level_uid, layer_uid, cell);
+                    source = [
+                        padding + (sample.tile_id % columns) as f32 * stride,
+                        padding + (sample.tile_id / columns) as f32 * stride,
+                    ];
+                    if let Some(delay) = sample.next_change_ms {
+                        self.next_tile_change_ms =
+                            Some(self.next_tile_change_ms.map_or(delay, |old| old.min(delay)));
+                    }
+                }
+                let [min, max] = tile_uv(source, [tile_size; 2], atlas, flips);
                 mesh.add_rect_with_uv(dst, Rect::from_min_max(min.into(), max.into()), tint);
                 count += 1;
             }
@@ -1574,6 +1611,7 @@ pub fn draw(
         assets,
         entity_index: fields::EntityIndex::new(project),
         file_states: Default::default(),
+        next_tile_change_ms: None,
     };
     if options.world {
         scene.world_background(painter);
@@ -1675,6 +1713,7 @@ pub fn draw(
             neighbor_options.render_auto = true;
             neighbor_options.parallax = false;
             neighbor_options.async_paint = None;
+            neighbor_options.tile_animation = None;
             let mut neighbor = Scene {
                 ctx,
                 project,
@@ -1685,6 +1724,7 @@ pub fn draw(
                 assets: scene.assets,
                 entity_index: fields::EntityIndex::new(project),
                 file_states: Default::default(),
+                next_tile_change_ms: None,
             };
             let mut content = painter.with_clip_rect(canvas.intersect(rect));
             let bg = theme::color(text(
@@ -2005,6 +2045,9 @@ pub fn draw(
         }
         scene.world_title(painter, world_bounds);
     }
+    if let Some(delay_ms) = scene.next_tile_change_ms {
+        animation::request_repaint_after_ms(ctx, delay_ms);
+    }
     count
 }
 
@@ -2069,6 +2112,7 @@ pub fn draw_group_ghost(
         rulers: false,
         guides: false,
         async_paint: None,
+        tile_animation: None,
     };
     let mut scene = Scene {
         ctx,
@@ -2080,6 +2124,7 @@ pub fn draw_group_ghost(
         assets,
         entity_index: fields::EntityIndex::new(project),
         file_states: Default::default(),
+        next_tile_change_ms: None,
     };
     let painter = painter.with_clip_rect(canvas);
     let origin = pair(&group["origin"], [0.; 2]);

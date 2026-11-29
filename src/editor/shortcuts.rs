@@ -351,6 +351,7 @@ impl EditorApp {
         if self.layer == index {
             return;
         }
+        self.picking_map_brush = false;
         self.quick_notification = Some(notifications::layer_notification(layer));
         self.finish_gesture();
         self.finish_stroke();
@@ -389,6 +390,20 @@ impl EditorApp {
         self.chain_entity = None;
         self.finish_gesture();
         self.finish_stroke();
+        if self.panel == Some(Panel::TileAnimations) {
+            if self.history.next_change_only_touches("levelEditor", redo)
+                && let Some(project) = &mut self.project
+            {
+                if redo {
+                    self.history.redo(project);
+                } else {
+                    self.history.undo(project);
+                }
+                self.animation_cache = None;
+                self.dirty = true;
+            }
+            return;
+        }
         if self.world || self.panel.is_some_and(|p| p != Panel::Entity) {
             return;
         }
@@ -813,7 +828,7 @@ impl EditorApp {
         if selector_open {
             return;
         }
-        if update_dialog::is_open(ctx) {
+        if update_dialog::is_open(ctx) || !self.atlas_remaps.is_empty() {
             return;
         }
         if world_form_dialog::is_open(ctx)
@@ -995,6 +1010,10 @@ impl EditorApp {
                     self.dismiss_project_search(ctx, modifiers);
                     continue;
                 }
+                if std::mem::take(&mut self.picking_map_brush) {
+                    ctx.input_mut(|input| input.consume_key(modifiers, Key::Escape));
+                    continue;
+                }
                 self.chain_entity = None;
                 if self.world_context.picking {
                     self.cancel_world_context();
@@ -1057,10 +1076,22 @@ impl EditorApp {
                         self.finish_gesture();
                         self.run_manual_command();
                     }
-                    Key::Z if !focus && !self.panel.is_some_and(|p| p != Panel::Entity) => {
+                    Key::Z
+                        if !focus
+                            && matches!(
+                                self.panel,
+                                None | Some(Panel::Entity | Panel::TileAnimations)
+                            ) =>
+                    {
                         self.undo_action(modifiers.shift)
                     }
-                    Key::Y if !focus && !self.panel.is_some_and(|p| p != Panel::Entity) => {
+                    Key::Y
+                        if !focus
+                            && matches!(
+                                self.panel,
+                                None | Some(Panel::Entity | Panel::TileAnimations)
+                            ) =>
+                    {
                         self.undo_action(true)
                     }
                     Key::A if !focus => self.select_all(),
@@ -1160,6 +1191,24 @@ impl EditorApp {
                     ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
                     self.toggle_zen_mode(ctx);
                 }
+                Key::I
+                    if !modifiers.any()
+                        && !self.world
+                        && self.selected.is_some()
+                        && !self.picking_field()
+                        && self.gesture.is_none()
+                        && self.level_resize.is_none()
+                        && !self.stroke
+                        && !self.project.as_ref().is_some_and(Project::is_backup)
+                        && !egui::Popup::is_any_open(ctx)
+                        && ctx.memory(|m| m.top_modal_layer().is_none()) =>
+                {
+                    self.picking_map_brush = true;
+                    self.notify_quick(
+                        locale::tr_ctx(ctx, "Click the map to sample a brush (Esc to cancel)")
+                            .into(),
+                    );
+                }
                 Key::R if tile_tool && !modifiers.any() => {
                     self.random_tiles = !self.random_tiles;
                     let label = if self.random_tiles {
@@ -1236,6 +1285,53 @@ mod tests {
         app.set_project(project);
         keyboard_zoom_frame(&mut app, &ctx, 1., true, vec![]);
         (app, ctx)
+    }
+
+    #[test]
+    fn animation_shortcuts_undo_and_redo_without_consuming_other_edits() {
+        let (mut app, ctx) = keyboard_zoom_editor();
+        app.edit("Change project background", |p| {
+            p.json["bgColor"] = "#112233".into();
+            Ok(())
+        });
+        app.show_panel(Some(Panel::TileAnimations));
+        app.edit("Edit tile animation", |p| {
+            p.json["levelEditor"] = serde_json::json!({"version": 1, "tileAnimations": []});
+            Ok(())
+        });
+        let press = |app: &mut EditorApp, time, key| {
+            keyboard_zoom_frame(
+                app,
+                &ctx,
+                time,
+                true,
+                vec![key_event(key, key, true, egui::Modifiers::COMMAND)],
+            );
+            keyboard_zoom_frame(
+                app,
+                &ctx,
+                time + 0.01,
+                true,
+                vec![key_event(key, key, false, egui::Modifiers::COMMAND)],
+            );
+        };
+        press(&mut app, 2., Key::Z);
+        assert!(
+            app.project
+                .as_ref()
+                .unwrap()
+                .json
+                .get("levelEditor")
+                .is_none()
+        );
+        press(&mut app, 3., Key::Z);
+        assert_eq!(app.project.as_ref().unwrap().json["bgColor"], "#112233");
+        press(&mut app, 4., Key::Y);
+        assert_eq!(
+            app.project.as_ref().unwrap().json["levelEditor"]["version"],
+            1
+        );
+        assert_eq!(app.panel, Some(Panel::TileAnimations));
     }
 
     #[test]

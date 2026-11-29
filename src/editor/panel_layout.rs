@@ -1,7 +1,7 @@
 use super::*;
 
 #[path = "definition_sidebar.rs"]
-mod definition_sidebar;
+pub(in crate::app) mod definition_sidebar;
 #[path = "entity_definition_form.rs"]
 mod entity_definition_form;
 #[path = "field_definition_form.rs"]
@@ -44,6 +44,7 @@ fn title(panel: Panel) -> &'static str {
         Panel::Layers => "PROJECT LAYERS",
         Panel::Enums => "PROJECT ENUMS",
         Panel::Tilesets => "PROJECT TILESETS",
+        Panel::TileAnimations => "Tile animations",
         Panel::Rules => "AUTO-LAYER RULES",
         Panel::Fields => "LEVEL CUSTOM FIELDS",
         Panel::Project => "PROJECT SETTINGS",
@@ -61,6 +62,7 @@ fn image(panel: Panel) -> egui::ImageSource<'static> {
         Panel::Rules => egui::include_image!("../../assets/icons/rule.svg"),
         Panel::Enums => egui::include_image!("../../assets/icons/enum.png"),
         Panel::Tilesets => egui::include_image!("../../assets/icons/tile.png"),
+        Panel::TileAnimations => egui::include_image!("../../assets/icons/tileAnimation.svg"),
         Panel::World => egui::include_image!("../../assets/icons/world.svg"),
         Panel::Level | Panel::Fields => egui::include_image!("../../assets/icons/level.svg"),
         Panel::Help => egui::include_image!("../../assets/icons/help.svg"),
@@ -206,7 +208,7 @@ fn source_menu(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) {
     });
 }
 
-fn source_definition_menu(
+pub(in crate::app) fn source_definition_menu(
     ui: &mut egui::Ui,
     size: Option<Vec2>,
     row: &egui::Response,
@@ -404,6 +406,7 @@ impl EditorApp {
                 | Panel::Layers
                 | Panel::Enums
                 | Panel::Tilesets
+                | Panel::TileAnimations
                 | Panel::Rules
                 | Panel::Fields
                 | Panel::Project
@@ -461,10 +464,13 @@ impl EditorApp {
                 | Panel::Entities
                 | Panel::Enums
                 | Panel::Tilesets
+                | Panel::TileAnimations
                 | Panel::Fields
         );
         let source_width = source_panel_width(panel);
-        let width = if fixed_width {
+        let width = if panel == Panel::TileAnimations {
+            source_width.min(screen.width().max(680.))
+        } else if fixed_width {
             source_width
         } else {
             source_width.min(screen.width())
@@ -475,7 +481,9 @@ impl EditorApp {
         );
         let wrapper_width = width + if scroll_panel { 10. } else { 0. };
         let scroll_x = fixed_width && wrapper_width > screen.width();
-        let outer_scroll = scroll_panel || scroll_x;
+        let scroll_animation = panel == Panel::TileAnimations && screen.height() < 625.;
+        let scroll_y = scroll_panel || scroll_animation;
+        let outer_scroll = scroll_y || scroll_x;
         let panel_width = wrapper_width.min(screen.width());
         let rules = panel == Panel::Rules;
         let backup_locked = matches!(
@@ -488,6 +496,7 @@ impl EditorApp {
                 | Panel::Fields
                 | Panel::Enums
                 | Panel::Tilesets
+                | Panel::TileAnimations
                 | Panel::Rules
         ) && self.project.as_ref().is_some_and(Project::is_backup);
         let heading = if rules {
@@ -646,6 +655,12 @@ impl EditorApp {
                                     }
                                 })
                                 .show(ui, |ui| {
+                                    if panel == Panel::TileAnimations {
+                                        ui.set_width(width - 40.);
+                                        ui.set_height((body_height - 12.).max(1.));
+                                        self.tile_animation_panel(ui);
+                                        return;
+                                    }
                                     if rules {
                                         ui.set_width((width - 16.).max(0.));
                                         self.rule_list(ui, body_height);
@@ -787,7 +802,7 @@ impl EditorApp {
                                 data.insert_temp(frame_id, frame);
                                 previous.is_none_or(|previous| frame.saturating_sub(previous) > 1)
                             });
-                            let mut scroll = egui::ScrollArea::new([scroll_x, scroll_panel])
+                            let mut scroll = egui::ScrollArea::new([scroll_x, scroll_y])
                                 .id_salt(("definition-panel-scroll", title(panel)))
                                 .max_width(panel_width)
                                 .max_height(height)
@@ -803,7 +818,14 @@ impl EditorApp {
                             scroll.show_viewport(ui, |ui, viewport| {
                                 *ui.visuals_mut() = content_visuals;
                                 ui.set_width(width);
-                                contents(ui, viewport.height());
+                                contents(
+                                    ui,
+                                    if scroll_animation {
+                                        viewport.height().max(591.)
+                                    } else {
+                                        viewport.height()
+                                    },
+                                );
                             });
                         } else {
                             contents(ui, height);

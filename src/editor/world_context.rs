@@ -135,6 +135,7 @@ impl EditorApp {
             || self.command_palette && !covered_by_search
             || self.command_open
             || !self.resource_missing.is_empty()
+            || !self.atlas_remaps.is_empty()
         {
             self.cancel_world_context();
             return false;

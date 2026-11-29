@@ -1550,6 +1550,7 @@ mod tests {
             assets: &mut assets,
             entity_index: EntityIndex::new(&project),
             file_states: Default::default(),
+            next_tile_change_ms: None,
         };
         for case in values(&oracle["fields"]) {
             let owner = json!({"defUid":1,"fieldInstances":[{"defUid":3,"__value":case["value"]}]});
@@ -1585,6 +1586,7 @@ mod tests {
             assets: &mut assets,
             entity_index: EntityIndex::new(&project),
             file_states: Default::default(),
+            next_tile_change_ms: None,
         };
         let owner = json!({"fieldInstances":[{"defUid":1,"__value":null}]});
         let mut fd = json!({"uid":1,"identifier":"Target","__type":"EntityRef","editorDisplayMode":"Hidden","canBeNull":false});

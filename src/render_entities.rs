@@ -721,6 +721,7 @@ pub(super) fn preview(
         rulers: false,
         guides: false,
         async_paint: None,
+        tile_animation: None,
     };
     let mut scene = Scene {
         ctx,
@@ -732,6 +733,7 @@ pub(super) fn preview(
         assets,
         entity_index: super::fields::EntityIndex::new(project),
         file_states: Default::default(),
+        next_tile_change_ms: None,
     };
     scene.entity(
         &painter.with_clip_rect(rect),

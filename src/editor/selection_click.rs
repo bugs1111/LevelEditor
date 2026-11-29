@@ -289,6 +289,23 @@ impl EditorApp {
         self.select_element_with_options(world, copy, press, false)
     }
 
+    pub(super) fn sample_map_brush(&mut self, world: [f32; 2]) -> bool {
+        let Some(key) = self.selected else {
+            return false;
+        };
+        let Some((layer, cell, element)) = self.generic_element_at(world, self.single_layer) else {
+            return false;
+        };
+        if !self.apply_element_pick(key, layer, cell, element, false) {
+            return false;
+        }
+        self.selection = None;
+        self.selection_group = None;
+        self.stamp = None;
+        self.bleep_selected_element(key, layer, cell, element);
+        true
+    }
+
     pub(super) fn append_element_at(&mut self, world: [f32; 2]) {
         self.select_element_with_options(world, false, None, true);
     }
@@ -344,7 +361,7 @@ impl EditorApp {
             self.set_selection_group(group);
             return true;
         }
-        self.apply_element_pick(key, layer_index, cell, element);
+        self.apply_element_pick(key, layer_index, cell, element, true);
         self.set_selection_group(group);
         if let Some(press) = press {
             let region = self.selection.unwrap_or([cell[0], cell[1], 1, 1]);
@@ -408,7 +425,7 @@ impl EditorApp {
         }) else {
             return;
         };
-        self.apply_element_pick(key, index, cell, element);
+        self.apply_element_pick(key, index, cell, element, true);
         self.bleep_selected_element(key, index, cell, element);
     }
 
@@ -418,7 +435,8 @@ impl EditorApp {
         layer_index: usize,
         cell: [i32; 2],
         element: Element,
-    ) {
+        select_instance: bool,
+    ) -> bool {
         let layer = self
             .project
             .as_ref()
@@ -447,20 +465,26 @@ impl EditorApp {
                         self.restore_canvas_atlas_memory(ctx, uid);
                     }
                     let current = self.selected_tile_ids_for(uid);
-                    let saved = self.project.as_ref().and_then(|project| {
-                        let saved = library::saved_selection_for(project.tileset(uid)?, id)?;
-                        let ids = library::saved_selection_ids(saved);
-                        (!ids.iter().any(|id| current.contains(id)))
-                            .then_some((ids, saved["mode"] == "Random"))
-                    });
+                    let saved =
+                        self.project
+                            .as_ref()
+                            .filter(|_| select_instance)
+                            .and_then(|project| {
+                                let saved =
+                                    library::saved_selection_for(project.tileset(uid)?, id)?;
+                                let ids = library::saved_selection_ids(saved);
+                                (!ids.iter().any(|id| current.contains(id)))
+                                    .then_some((ids, saved["mode"] == "Random"))
+                            });
                     let (ids, random) = saved.unwrap_or_else(|| (vec![id], self.random_tiles));
-                    if self.set_atlas_selection(uid, ids) {
-                        self.random_tiles = random;
-                        self.flips = flips;
-                        if let Some(ctx) = &ctx {
-                            self.remember_canvas_atlas_memory(ctx, uid);
-                            palette_popout::request_focus(ctx, uid, false);
-                        }
+                    if !self.set_atlas_selection(uid, ids) {
+                        return false;
+                    }
+                    self.random_tiles = random;
+                    self.flips = flips;
+                    if let Some(ctx) = &ctx {
+                        self.remember_canvas_atlas_memory(ctx, uid);
+                        palette_popout::request_focus(ctx, uid, false);
                     }
                 }
                 if self.panel == Some(Panel::Entity) {
@@ -468,11 +492,12 @@ impl EditorApp {
                 }
             }
             Element::Entity(index) | Element::Point { entity: index, .. } => {
-                self.entity_index = Some(index);
                 self.entity_uid = layer["entityInstances"][index]["defUid"].as_i64();
-                self.panel = Some(Panel::Entity);
+                self.entity_index = select_instance.then_some(index);
+                self.panel = select_instance.then_some(Panel::Entity);
             }
         }
+        true
     }
 }
 
@@ -792,6 +817,179 @@ mod tests {
         a.details = false;
         assert!(!a.select_element_at([4., 4.], false, None));
     }
+    fn map_input(app: &mut EditorApp, ctx: &egui::Context, events: Vec<egui::Event>) {
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(512., 512.));
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                app.shortcuts(ctx);
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ctx, |ui| {
+                        let (rect, response) =
+                            ui.allocate_exact_size(rect.size(), Sense::click_and_drag());
+                        app.canvas_input(ctx, rect, &response);
+                    });
+            },
+        );
+    }
+
+    fn tap_key(app: &mut EditorApp, ctx: &egui::Context, key: Key) {
+        for pressed in [true, false] {
+            map_input(
+                app,
+                ctx,
+                vec![egui::Event::Key {
+                    key,
+                    physical_key: Some(key),
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+    }
+
+    fn map_click(app: &mut EditorApp, ctx: &egui::Context, pos: egui::Pos2) {
+        map_input(app, ctx, vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            map_input(
+                app,
+                ctx,
+                vec![egui::Event::PointerButton {
+                    pos,
+                    pressed,
+                    button: egui::PointerButton::Primary,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+    }
+
+    #[test]
+    fn map_eyedropper_samples_the_playing_pond_then_paints_its_base_tile() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("examples/original/Animated_Tiles_Molten_Spring.ldtk");
+        let mut app = app(Project::load(&path).unwrap());
+        let ctx = egui::Context::default();
+        app.repaint = Some(ctx.clone());
+        app.viewport = Viewport {
+            center: [0., 0.],
+            zoom: 1.,
+        };
+        app.switch_layer(0);
+        let atlas = 300;
+        assert!(app.set_atlas_selection(atlas, vec![10]));
+        let image_path = path.with_file_name("atlas").join("Molten_Spring.png");
+        let image = image::open(&image_path).unwrap().into_rgba8();
+        let width = image.width() as f32;
+        app.assets
+            .store_file_image(&ctx, &image_path, image)
+            .unwrap();
+        let texture = app.assets.texture(&ctx, &image_path).unwrap().id();
+        let pond = egui::pos2(276., 324.);
+        let adjacent = pond - egui::vec2(8., 0.);
+        let water_uv = |app: &mut EditorApp, time, pos: egui::Pos2| {
+            let rect = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(512., 512.));
+            let output = ctx.run(
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(rect),
+                    ..Default::default()
+                },
+                |ctx| {
+                    app.draw_project_canvas(
+                        ctx,
+                        &ctx.layer_painter(egui::LayerId::background()),
+                        rect,
+                        K,
+                    );
+                },
+            );
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Mesh(mesh) if mesh.texture_id == texture => {
+                        Some(mesh.vertices.as_chunks::<4>().0)
+                    }
+                    _ => None,
+                })
+                .flatten()
+                .rfind(|quad| Rect::from_two_pos(quad[0].pos, quad[3].pos).contains(pos))
+                .expect("visible spring tile")[0]
+                .uv
+        };
+        app.set_tile_animation_preview(&ctx, true);
+        // Each pond frame lasts 180 ms. Sample while the second tile is visible.
+        assert_eq!(water_uv(&mut app, 0.2, pond), egui::pos2(8. / width, 0.));
+        let original = app.project.as_ref().unwrap().layer(K, 0).unwrap()["gridTiles"].clone();
+        tap_key(&mut app, &ctx, Key::I);
+        map_click(&mut app, &ctx, pond);
+        assert_eq!(app.selected_tile_ids_for(atlas), [0]);
+        assert_eq!(
+            app.project.as_ref().unwrap().layer(K, 0).unwrap()["gridTiles"],
+            original
+        );
+        assert!(!app.dirty && !app.history.can_undo());
+        map_click(&mut app, &ctx, adjacent);
+        let layer = app.project.as_ref().unwrap().layer(K, 0).unwrap();
+        let tile = tiles_at_cell(layer, [1, 8])
+            .last()
+            .expect("new tile next to pond");
+        assert_eq!((&tile["t"], &tile["src"]), (&json!(0), &json!([0, 0])));
+        assert!(app.history.can_undo());
+        for point in [pond, adjacent] {
+            assert_eq!(water_uv(&mut app, 0.5, point), egui::pos2(16. / width, 0.));
+        }
+        app.set_tile_animation_preview(&ctx, false);
+        for point in [pond, adjacent] {
+            assert_eq!(water_uv(&mut app, 0.6, point), egui::Pos2::ZERO);
+        }
+    }
+
+    #[test]
+    fn map_eyedropper_empty_click_then_escape_preserves_the_current_brush() {
+        let mut project = Project::new();
+        project.add_layer("Grid", "IntGrid", 16).unwrap();
+        let mut app = app(project);
+        let ctx = egui::Context::default();
+        app.viewport = Viewport {
+            center: [0., 0.],
+            zoom: 1.,
+        };
+        let empty = egui::pos2(280., 280.);
+        tap_key(&mut app, &ctx, Key::I);
+        map_click(&mut app, &ctx, empty);
+        assert!(app.picking_map_brush);
+        assert!(!app.dirty && !app.history.can_undo());
+        tap_key(&mut app, &ctx, Key::Escape);
+        map_click(&mut app, &ctx, empty);
+        assert!(app.dirty && app.history.can_undo());
+    }
+
+    #[test]
+    fn map_eyedropper_respects_panel_and_world_shortcut_scope() {
+        let mut project = Project::new();
+        project.add_layer("Grid", "IntGrid", 16).unwrap();
+        let mut app = app(project);
+        let ctx = egui::Context::default();
+
+        tap_key(&mut app, &ctx, Key::I);
+        assert!(app.picking_map_brush);
+        app.show_panel(Some(Panel::Tilesets));
+        tap_key(&mut app, &ctx, Key::I);
+        assert!(!app.picking_map_brush);
+        app.dismiss_panel();
+        app.set_world_view(true);
+        tap_key(&mut app, &ctx, Key::I);
+        assert!(!app.picking_map_brush);
+    }
+
     #[test]
     fn native_alt_pointer_press_then_drag_moves_the_picked_cell() {
         let mut p = Project::new();

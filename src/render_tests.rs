@@ -24,6 +24,7 @@ pub(super) fn options(hidden: &HashSet<i64>, selected: LevelKey) -> RenderOption
         rulers: true,
         guides: true,
         async_paint: None,
+        tile_animation: None,
     }
 }
 fn frame(
@@ -2452,4 +2453,94 @@ fn preview_154_world_multiselection_hides_current_level_highlight() {
     opts.world_multi_selection = true;
     let (_, multiple) = frame(&ctx, &project, &view, &opts, &mut assets);
     assert!(!has_highlight(&multiple));
+}
+
+#[test]
+fn animated_layer_draw_uses_visible_anchors_override_atlas_and_preserves_flips() {
+    use serde_json::json;
+    let mut project = Project::new();
+    let key = project.level_keys()[0];
+    project.add_layer("Water", "Tiles", 16).unwrap();
+    let uid = project
+        .add_tileset(std::path::Path::new("water.png"), 16, 64, 16)
+        .unwrap();
+    project.json["levelEditor"] = json!({"version":1,"tileAnimations":[
+        {"tilesetUid":uid,"baseTileId":0,"startMode":"Directional","direction":"Down","cellsPerCycle":4,
+         "frames":[{"tileId":1,"durationMs":100},{"tileId":2,"durationMs":100},{"tileId":3,"durationMs":600}]},
+        {"tilesetUid":uid,"baseTileId":1,"startMode":"Sync","frames":[{"tileId":3,"durationMs":10}]}]});
+    let layer = project.layer_mut(key, 0).unwrap();
+    layer["overrideTilesetUid"] = json!(uid);
+    layer["gridTiles"] = json!([{"px":[0,0],"src":[0,0],"f":1,"t":0,"a":0.5}]);
+    layer["autoLayerTiles"] = json!([{"px":[16,17],"src":[0,0],"f":0,"t":0}]);
+    let hidden = HashSet::new();
+    let mut options = options(&hidden, key);
+    options.details = false;
+    let ctx = egui::Context::default();
+    let mut assets = Assets::default();
+    let path = asset_path(&project, "water.png");
+    assets
+        .store_file_image(&ctx, &path, image::RgbaImage::new(64, 16))
+        .unwrap();
+    let texture = assets.texture(&ctx, &path).unwrap().id();
+    let tile_quads = |output: egui::FullOutput| -> Vec<_> {
+        output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Mesh(mesh) if mesh.texture_id == texture => {
+                    Some(mesh.vertices.as_chunks::<4>().0)
+                }
+                _ => None,
+            })
+            .flatten()
+            .copied()
+            .collect()
+    };
+    let view = Viewport {
+        center: [32., 32.],
+        zoom: 2.,
+    };
+    let (_, still) = frame(&ctx, &project, &view, &options, &mut assets);
+    let still = tile_quads(still);
+    assert_eq!(still.len(), 2);
+    assert_eq!((still[0][0].uv.x, still[1][0].uv.x), (0., 0.25));
+    let cache = animation::AnimationCache::new(&project);
+    options.tile_animation = Some((&cache, 200.));
+    // Play at 200ms: auto tile in row 1 starts frame 1, manual tile in row 0 starts frame 3.
+    let (_, playing) = frame(&ctx, &project, &view, &options, &mut assets);
+    let playing = tile_quads(playing);
+    assert_eq!((playing[0][0].uv.x, playing[1][0].uv.x), (0.25, 1.));
+    for (a, b) in still.iter().flatten().zip(playing.iter().flatten()) {
+        assert_eq!((a.pos, a.color), (b.pos, b.color));
+    }
+    let delay =
+        |output: &egui::FullOutput| output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    let (_, visible) = frame(&ctx, &project, &view, &options, &mut assets);
+    assert_eq!(delay(&visible), Duration::from_millis(100));
+
+    // Manually painted tile is now transparent. A culled auto tile, or a disabled auto
+    // layer, must not keep the canvas repainting. World mode uses static thumbnails.
+    project.layer_mut(key, 0).unwrap()["gridTiles"][0]["a"] = json!(0);
+    options.render_auto = false;
+    let (_, no_auto) = frame(&ctx, &project, &view, &options, &mut assets);
+    assert_eq!(delay(&no_auto), Duration::MAX);
+    options.render_auto = true;
+    let (_, offscreen) = frame(
+        &ctx,
+        &project,
+        &Viewport {
+            center: [9000., 32.],
+            zoom: 2.,
+        },
+        &options,
+        &mut assets,
+    );
+    assert_eq!(delay(&offscreen), Duration::MAX);
+    options.world = true;
+    let (_, world) = frame(&ctx, &project, &view, &options, &mut assets);
+    assert_eq!(delay(&world), Duration::MAX);
+    options.world = false;
+    project.layer_mut(key, 0).unwrap()["visible"] = json!(false);
+    let (_, hidden) = frame(&ctx, &project, &view, &options, &mut assets);
+    assert_eq!(delay(&hidden), Duration::MAX);
 }

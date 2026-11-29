@@ -54,7 +54,11 @@ fn next_uid(project: &Project) -> Result<i64> {
         .and_then(Value::as_i64)
         .unwrap_or(0)
         .max(
-            max_uid(&project.json)
+            project
+                .native_root_values()
+                .map(max_uid)
+                .max()
+                .unwrap_or(-1)
                 .checked_add(1)
                 .ok_or_else(|| invalid("UID overflow"))?,
         );
@@ -913,6 +917,8 @@ impl Project {
             if fields.contains_key("uid") {
                 return Err(invalid("tileset UID is immutable"));
             }
+            let animations =
+                animation_geometry_changed(&old_def, fields, mode).then(|| p.tile_animations());
             if let Some(name) = patch["identifier"].as_str() {
                 p.rename_definition("tilesets", uid, name)?;
             }
@@ -925,23 +931,7 @@ impl Project {
             for (k, v) in fields {
                 d[k] = v.clone();
             }
-            // Original image reload recognizes a border-only crop and trims its padding.
-            let ow = old_def["pxWid"].as_i64().unwrap_or(0);
-            let oh = old_def["pxHei"].as_i64().unwrap_or(0);
-            let nw = d["pxWid"].as_i64().unwrap_or(0);
-            let nh = d["pxHei"].as_i64().unwrap_or(0);
-            let pad = d["padding"].as_i64().unwrap_or(0);
-            if pad > 0
-                && ow > nw
-                && oh > nh
-                && (ow - nw) <= 2 * pad
-                && (oh - nh) <= 2 * pad
-                && nw % 2 == 0
-                && nh % 2 == 0
-            {
-                d["padding"] = json!(pad - (ow - nw).min(oh - nh) / 2);
-            }
-            let new = geometry(d)?;
+            let new = resized_geometry(&old_def, d)?;
             d["__cWid"] = json!(new.map_or(0, |a| a.cols));
             d["__cHei"] = json!(new.map_or(0, |a| a.rows));
             let mut removed = 0;
@@ -984,6 +974,15 @@ impl Project {
                 && (fields.contains_key("enumTags") || fields.contains_key("customData"))
             {
                 return Ok(removed);
+            }
+            if let Some(animations) = animations
+                && (mode == TilesetRemap::Clear || new.is_some_and(|a| a.cols > 0))
+            {
+                // A detached or unresolved source no longer has coordinates to map.
+                let source = old.filter(|a| a.cols > 0);
+                removed += p.remap_animation_tiles(animations, uid, allow_loss, |id| {
+                    remap_id(id, source, new, mode)
+                })?;
             }
             let layer_defs = p.json["defs"]["layers"]
                 .as_array()
@@ -1047,6 +1046,97 @@ fn remap_rule_ids(
     Ok(removed)
 }
 
+/// May be presented before a destructive atlas update. Unrecognized data always stays intact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnimationRemapRisk {
+    UnknownReferences,
+    LostReferences,
+}
+
+fn animation_geometry_changed(
+    old_def: &Value,
+    fields: &serde_json::Map<String, Value>,
+    mode: TilesetRemap,
+) -> bool {
+    [
+        "relPath",
+        "pxWid",
+        "pxHei",
+        "tileGridSize",
+        "padding",
+        "spacing",
+    ]
+    .iter()
+    .any(|key| {
+        fields
+            .get(*key)
+            .is_some_and(|v| mode == TilesetRemap::Clear || v != &old_def[*key])
+    })
+}
+
+fn resized_geometry(old_def: &Value, d: &mut Value) -> Result<Option<AtlasGeometry>> {
+    // Original image reload recognizes a border-only crop and trims its padding.
+    let ow = old_def["pxWid"].as_i64().unwrap_or(0);
+    let oh = old_def["pxHei"].as_i64().unwrap_or(0);
+    let nw = d["pxWid"].as_i64().unwrap_or(0);
+    let nh = d["pxHei"].as_i64().unwrap_or(0);
+    let pad = d["padding"].as_i64().unwrap_or(0);
+    if pad > 0
+        && ow > nw
+        && oh > nh
+        && (ow - nw) <= 2 * pad
+        && (oh - nh) <= 2 * pad
+        && nw % 2 == 0
+        && nh % 2 == 0
+    {
+        d["padding"] = json!(pad - (ow - nw).min(oh - nh) / 2);
+    }
+    geometry(d)
+}
+
+impl Project {
+    pub fn animation_remap_risk(
+        &self,
+        uid: i64,
+        patch: &Value,
+        mode: TilesetRemap,
+    ) -> Result<Option<AnimationRemapRisk>> {
+        let catalog = self.tile_animations();
+        let unknown = catalog.has_unknown_references(uid);
+        if !unknown && !catalog.animations.iter().any(|a| a.tileset_uid == uid) {
+            return Ok(None);
+        }
+        let old = self
+            .tileset(uid)
+            .ok_or_else(|| invalid("tileset definition not found"))?;
+        let fields = patch
+            .as_object()
+            .ok_or_else(|| invalid("tileset patch must be an object"))?;
+        if !animation_geometry_changed(old, fields, mode) {
+            return Ok(None);
+        }
+        let mut updated = old.clone();
+        updated.as_object_mut().unwrap().extend(fields.clone());
+        let new = resized_geometry(old, &mut updated)?;
+        if mode != TilesetRemap::Clear && new.is_none_or(|a| a.cols <= 0) {
+            return Ok(None);
+        }
+        if unknown {
+            return Ok(Some(AnimationRemapRisk::UnknownReferences));
+        }
+        let previous = geometry(old)?.filter(|a| a.cols > 0);
+        let lost = catalog
+            .animations
+            .iter()
+            .filter(|a| a.tileset_uid == uid)
+            .any(|a| {
+                std::iter::once(a.base_tile_id)
+                    .chain(a.frames.iter().map(|f| f.tile_id))
+                    .any(|id| remap_id(id, previous, new, mode).is_none())
+            });
+        Ok(lost.then_some(AnimationRemapRisk::LostReferences))
+    }
+}
 impl Project {
     /// Duplicate a definition after its source; new layers have fresh empty instances.
     pub fn duplicate_definition(&mut self, kind: &str, uid: i64, name: &str) -> Result<i64> {
@@ -1107,6 +1197,9 @@ impl Project {
                 p.reorder_layer(new_uid, source_index + 1)?;
             } else {
                 defs.insert(source_index + 1, copy);
+            }
+            if kind == "tilesets" {
+                p.copy_tile_animations(uid, new_uid);
             }
             p.refresh_auto_and_derived()?;
             Ok(new_uid)

@@ -53,6 +53,10 @@
   "outOfBoundsValue": "This option allows to define which IntGrid value should be returned when this rule inspects cells outside of layer bounds.\nThe default setting prevent rules from working on level edges if they are checking for layer values outside of level bounds.",
   "\"Out-of-bounds\" policy": "This option allows to define which IntGrid value should be returned when this rule inspects cells outside of layer bounds.\nThe default setting prevent rules from working on level edges if they are checking for layer values outside of level bounds.",
   "__info__": {
+    "tileAnimationAtlas": "Choose a project atlas to list and edit its tile animations.",
+    "tileAnimationMode": "Choose how tiles start their animation: together, at stable random offsets, or staggered along a direction.",
+    "tileAnimationDirection": "Tiles start progressively later in this direction. Choose Down to make a waterfall travel down the rows.",
+    "tileAnimationCells": "Number of cells before the phase repeats. At 4, the first and fifth cells play in sync.",
     "Re-open last project": "If enabled, ::app:: will automatically re-open your last project and select the last level you were in.",
     "openLastProject": "If enabled, ::app:: will automatically re-open your last project and select the last level you were in.",
     "General UI scale": "This setting will affect the whole User Interface size.",

@@ -2,6 +2,83 @@ use super::*;
 use crate::app::chrome::ActionTooltip as _;
 use std::collections::BTreeMap;
 
+pub(in crate::app) fn definition_list_add(ui: &mut egui::Ui, size: [f32; 2]) -> egui::Response {
+    source_controls::add_sized_button(
+        ui,
+        size,
+        egui::Button::image(
+            egui::Image::new(egui::include_image!("../../assets/icons/add.svg"))
+                .fit_to_exact_size(Vec2::splat(20.)),
+        )
+        .fill(SOURCE_ORANGE)
+        .corner_radius(2.),
+    )
+}
+
+pub(in crate::app) fn definition_list_search(
+    ui: &mut egui::Ui,
+    key: impl std::hash::Hash,
+) -> String {
+    let filter_id = ui.make_persistent_id(("source-definition-search", key));
+    let mut filter = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<String>(filter_id))
+        .unwrap_or_default();
+    egui::Frame::new()
+        .fill(theme::DARK)
+        .stroke(Stroke::new(1_f32, theme::LIGHT))
+        .corner_radius(20.)
+        .inner_margin(egui::Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::Image::new(egui::include_image!("../../assets/icons/search.svg"))
+                        .fit_to_exact_size(Vec2::splat(16.)),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut filter)
+                        .frame(false)
+                        .hint_text(locale::tr(ui, "Search…"))
+                        .desired_width(ui.available_width()),
+                );
+            });
+        });
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(filter_id, filter.clone()));
+    filter.to_lowercase()
+}
+
+pub(in crate::app) fn definition_list_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(theme::DARK)
+        .stroke(Stroke::new(1_f32, theme::LIGHT))
+        .inner_margin(4)
+}
+
+pub(in crate::app) fn compact_definition_grip(
+    ui: &mut egui::Ui,
+    row_height: f32,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(16., row_height), Sense::drag());
+    egui::Image::new(egui::include_image!("../../assets/icons/dragAlpha.svg"))
+        .paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(18.)));
+    response
+}
+
+pub(in crate::app) fn compact_definition_body(
+    ui: &mut egui::Ui,
+    row_height: f32,
+    menu_width: f32,
+) -> (Rect, egui::Response) {
+    ui.allocate_exact_size(
+        egui::vec2(
+            (ui.available_width() - menu_width - 8.).max(32.),
+            row_height,
+        ),
+        Sense::click(),
+    )
+}
+
 // Row controls can edit the project. Snapshot the display data without copying rules or atlas caches.
 struct DefinitionRow {
     uid: i64,
@@ -72,16 +149,7 @@ impl EditorApp {
                     } else {
                         [ui.available_width() - 72., 43.]
                     };
-                    source_controls::add_sized_button(
-                        ui,
-                        size,
-                        egui::Button::image(
-                            egui::Image::new(egui::include_image!("../../assets/icons/add.svg"))
-                                .fit_to_exact_size(Vec2::splat(20.)),
-                        )
-                        .fill(SOURCE_ORANGE)
-                        .corner_radius(2.),
-                    )
+                    definition_list_add(ui, size)
                 } else {
                     let width = if panel == Panel::Entities {
                         entity_add_width
@@ -125,33 +193,7 @@ impl EditorApp {
                     });
                 }
             });
-            let filter_id = ui.make_persistent_id(("source-definition-search", kind));
-            let mut filter = ui
-                .ctx()
-                .data_mut(|d| d.get_temp::<String>(filter_id))
-                .unwrap_or_default();
-            egui::Frame::new()
-                .fill(theme::DARK)
-                .stroke(Stroke::new(1_f32, theme::LIGHT))
-                .corner_radius(20.)
-                .inner_margin(egui::Margin::symmetric(10, 6))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            egui::Image::new(egui::include_image!("../../assets/icons/search.svg"))
-                                .fit_to_exact_size(Vec2::splat(16.)),
-                        );
-                        ui.add(
-                            egui::TextEdit::singleline(&mut filter)
-                                .frame(false)
-                                .hint_text(locale::tr(ui, "Search…"))
-                                .desired_width(ui.available_width()),
-                        );
-                    });
-                });
-            ui.ctx()
-                .data_mut(|d| d.insert_temp(filter_id, filter.clone()));
-            let filter = filter.to_lowercase();
+            let filter = definition_list_search(ui, kind);
             let matches_filter = |def: &Value| {
                 filter.is_empty() || text(def, "identifier", "").to_lowercase().contains(&filter)
             };
@@ -189,10 +231,7 @@ impl EditorApp {
                 groups.sort_by_cached_key(|(name, _)| name.to_lowercase());
             }
             let frame = if compact || panel == Panel::Enums {
-                egui::Frame::new()
-                    .fill(theme::DARK)
-                    .stroke(Stroke::new(1_f32, theme::LIGHT))
-                    .inner_margin(4)
+                definition_list_frame()
             } else {
                 egui::Frame::NONE
             };
@@ -485,21 +524,7 @@ impl EditorApp {
                                             egui::Label::new(RichText::new("≡").color(theme::TEXT))
                                                 .sense(Sense::drag());
                                         let handle = if compact {
-                                            let (rect, response) = ui.allocate_exact_size(
-                                                egui::vec2(16., row_height),
-                                                Sense::drag(),
-                                            );
-                                            egui::Image::new(egui::include_image!(
-                                                "../../assets/icons/dragAlpha.svg"
-                                            ))
-                                            .paint_at(
-                                                ui,
-                                                Rect::from_center_size(
-                                                    rect.center(),
-                                                    Vec2::splat(18.),
-                                                ),
-                                            );
-                                            response
+                                            compact_definition_grip(ui, row_height)
                                         } else if enums {
                                             ui.add_sized([19., 33.], grip)
                                         } else {
@@ -512,14 +537,8 @@ impl EditorApp {
                                         ));
                                         let label = def.identifier.as_str();
                                         let response = if compact {
-                                            let (rect, response) = ui.allocate_exact_size(
-                                                egui::vec2(
-                                                    (ui.available_width() - menu_width - 8.)
-                                                        .max(32.),
-                                                    row_height,
-                                                ),
-                                                Sense::click(),
-                                            );
+                                            let (rect, response) =
+                                                compact_definition_body(ui, row_height, menu_width);
                                             let label_offset = if layers {
                                                 self.source_definition_thumbnail(
                                                     ui,

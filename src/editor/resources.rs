@@ -1,4 +1,9 @@
+#[path = "atlas_remap.rs"]
+mod atlas_remap;
 use super::*;
+pub(super) use atlas_remap::{
+    PARTIAL_ANIMATION_COPY, PendingAtlasRemap, TilesetUpdate, UNKNOWN_ANIMATION_WARNING,
+};
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -76,21 +81,25 @@ fn replace_resource_paths(
     new: &str,
 ) -> usize {
     match value {
-        Value::Object(object) => object
-            .iter_mut()
-            .map(|(key, value)| {
-                if keys.contains(&key.as_str())
-                    && value
-                        .as_str()
-                        .is_some_and(|rel| clean(&base.join(rel)) == old)
-                {
-                    *value = json!(new);
-                    1
-                } else {
-                    replace_resource_paths(value, keys, base, old, new)
-                }
-            })
-            .sum(),
+        Value::Object(object) => {
+            let project_root = object.contains_key("defs");
+            object
+                .iter_mut()
+                .filter(|(key, _)| !project_root || *key != "levelEditor")
+                .map(|(key, value)| {
+                    if keys.contains(&key.as_str())
+                        && value
+                            .as_str()
+                            .is_some_and(|rel| clean(&base.join(rel)) == old)
+                    {
+                        *value = json!(new);
+                        1
+                    } else {
+                        replace_resource_paths(value, keys, base, old, new)
+                    }
+                })
+                .sum()
+        }
         Value::Array(array) => array
             .iter_mut()
             .map(|value| replace_resource_paths(value, keys, base, old, new))
@@ -161,6 +170,63 @@ pub(super) fn trimmed_atlas_padding(old: &Value, width: i64, height: i64, paddin
     } else {
         padding
     }
+}
+
+fn atlas_reload_patch(assets: &mut Assets, path: &Path, size: [usize; 2], def: &Value) -> Value {
+    let [width, height] = size.map(|n| n as i64);
+    let max = width.min(height).max(1);
+    let stored_padding = (number(def, "padding", 0.) as i64).min(max);
+    let grid = (number(def, "tileGridSize", 16.) as i64).min(max);
+    let spacing = (number(def, "spacing", 0.) as i64).min(max);
+    let padding = trimmed_atlas_padding(def, width, height, stored_padding);
+    let pixels =
+        atlas_pixel_data(assets, path, size, grid, padding, spacing).unwrap_or(Value::Null);
+    // The core applies border trimming once to the stored padding.
+    json!({"pxWid":width,"pxHei":height,"tileGridSize":grid,"padding":stored_padding,"spacing":spacing,"cachedPixelData":pixels})
+}
+
+#[derive(Default)]
+struct RelocatedAtlases {
+    patches: Vec<(i64, Value)>,
+    risk: Option<ldtk_core::AnimationRemapRisk>,
+}
+
+// Relocating an animated image must include its geometry in the same undo action.
+fn prepare_relocated_atlases(
+    project: &Project,
+    assets: &mut Assets,
+    ctx: &egui::Context,
+    old: &Path,
+    new: &Path,
+    relative: &str,
+) -> ldtk_core::Result<RelocatedAtlases> {
+    let affected: Vec<_> = atlas_paths(project)
+        .into_iter()
+        .filter_map(|(path, uid)| (path == old).then_some(uid))
+        .collect();
+    let catalog = project.tile_animations();
+    let mut result = RelocatedAtlases::default();
+    if !affected.iter().any(|&uid| {
+        catalog.has_unknown_references(uid)
+            || catalog.animations.iter().any(|a| a.tileset_uid == uid)
+    }) {
+        return Ok(result);
+    }
+    let image = ldtk_core::exports::load_image_rgba(new)?;
+    let size = [image.width() as usize, image.height() as usize];
+    assets.store_file_image(ctx, new, image)?;
+    for uid in affected {
+        let mut patch = atlas_reload_patch(assets, new, size, project.tileset(uid).unwrap());
+        patch["relPath"] = json!(relative);
+        if let Some(risk) =
+            project.animation_remap_risk(uid, &patch, ldtk_core::TilesetRemap::AtlasCoordinates)?
+            && result.risk != Some(ldtk_core::AnimationRemapRisk::UnknownReferences)
+        {
+            result.risk = Some(risk);
+        }
+        result.patches.push((uid, patch));
+    }
+    Ok(result)
 }
 
 impl EditorApp {
@@ -236,6 +302,16 @@ impl EditorApp {
         old: &Path,
         new: &Path,
     ) -> bool {
+        self.relocate_resource_confirmed(ctx, old, new, false)
+    }
+
+    fn relocate_resource_confirmed(
+        &mut self,
+        ctx: &egui::Context,
+        old: &Path,
+        new: &Path,
+        confirmed: bool,
+    ) -> bool {
         let old = clean(old);
         let new = clean(new);
         if !new.is_file() {
@@ -251,12 +327,42 @@ impl EditorApp {
             self.retry_resource(ctx, &old);
             return true;
         }
+        let Some(project) = self.project.as_ref() else {
+            return false;
+        };
+        let relative = match project.path.as_ref() {
+            None => new.to_string_lossy().into_owned(),
+            Some(_) => match project.make_relative_file_path(&new) {
+                Ok(path) => path,
+                Err(error) => {
+                    self.status = error.to_string();
+                    self.status_error = true;
+                    return false;
+                }
+            },
+        };
+        let images = match prepare_relocated_atlases(
+            project,
+            &mut self.assets,
+            ctx,
+            &old,
+            &new,
+            &relative,
+        ) {
+            Ok(images) => images,
+            Err(error) => {
+                self.status = error.to_string();
+                self.status_error = true;
+                return false;
+            }
+        };
+        if let Some(warning) = images.risk
+            && !confirmed
+        {
+            self.queue_relocation_remap(warning, old, new);
+            return false;
+        }
         let result = self.edit_recoverable("Relocated a lost file", |project| {
-            let relative = if project.path.is_some() {
-                project.make_relative_file_path(&new)?
-            } else {
-                new.to_string_lossy().into_owned()
-            };
             let base = project
                 .path
                 .as_deref()
@@ -297,6 +403,14 @@ impl EditorApp {
                 return Err(ldtk_core::Error::Invalid(
                     "this resource is no longer used by the project".into(),
                 ));
+            }
+            for (uid, patch) in images.patches {
+                project.update_tileset_definition_with_policy(
+                    uid,
+                    &patch,
+                    ldtk_core::TilesetRemap::AtlasCoordinates,
+                    true,
+                )?;
             }
             Ok(())
         });
@@ -443,34 +557,28 @@ impl EditorApp {
                 else {
                     continue;
                 };
+                self.atlas_remaps
+                    .retain(|pending| !pending.external_update_for(uid));
                 let geometry_changed = def["pxWid"].as_u64() != Some(size[0] as u64)
                     || def["pxHei"].as_u64() != Some(size[1] as u64);
-                let width = size[0] as i64;
-                let height = size[1] as i64;
-                let max = width.min(height).max(1);
-                let old_padding = (number(&def, "padding", 0.0) as i64).min(max);
-                let grid = (number(&def, "tileGridSize", 16.0) as i64).min(max);
-                let spacing = (number(&def, "spacing", 0.0) as i64).min(max);
-                let padding = trimmed_atlas_padding(&def, width, height, old_padding);
-                let pixels =
-                    atlas_pixel_data(&mut self.assets, &path, size, grid, padding, spacing)
-                        .unwrap_or(Value::Null);
-                if !geometry_changed && def["cachedPixelData"] == pixels {
+                let mut patch = atlas_reload_patch(&mut self.assets, &path, size, &def);
+                if !geometry_changed && def["cachedPixelData"] == patch["cachedPixelData"] {
                     continue;
                 }
                 if geometry_changed {
-                    // The core remapper applies border trimming once. Passing the
-                    // already trimmed value would trim that border a second time.
-                    let patch = json!({"pxWid":width,"pxHei":height,"tileGridSize":grid,"padding":old_padding,"spacing":spacing,"cachedPixelData":pixels});
-                    self.edit("Atlas changed; tile coordinates remapped", |p| {
-                        p.update_tileset_definition_with_policy(
+                    self.request_tileset_remap(
+                        ctx,
+                        TilesetUpdate {
                             uid,
-                            &patch,
-                            ldtk_core::TilesetRemap::AtlasCoordinates,
-                            true,
-                        )
-                    });
+                            patch,
+                            mode: ldtk_core::TilesetRemap::AtlasCoordinates,
+                            allow_loss: false,
+                            external: true,
+                            reload: None,
+                        },
+                    );
                 } else {
+                    let pixels = patch["cachedPixelData"].take();
                     let opacity_changed =
                         def["cachedPixelData"]["opaqueTiles"] != pixels["opaqueTiles"];
                     self.edit("Atlas pixel data updated", |p| {
@@ -528,6 +636,9 @@ impl EditorApp {
         }
     }
     pub(super) fn resource_dialog(&mut self, ctx: &egui::Context) {
+        if self.atlas_remap_dialog(ctx) {
+            return;
+        }
         let Some((path, _, _)) = self.resource_missing.first() else {
             return;
         };
@@ -861,6 +972,69 @@ mod missing_tests {
         )
     }
 
+    #[test]
+    fn relocating_unknown_animations_keeps_paths_and_grid_atomic() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("old.png");
+        let new = dir.path().join("new.png");
+        image::RgbaImage::new(32, 16).save(&new).unwrap();
+        let mut p = Project::new();
+        p.path = Some(dir.path().join("world.ldtk"));
+        let uid = p.add_tileset(&old, 16, 64, 16).unwrap();
+        let raw = json!({"version":3,"tileAnimations":[{"tilesetUid":uid,"bgRelPath":"old.png"}]});
+        p.json["levelEditor"] = raw.clone();
+        let before = p.json.clone();
+        let ctx = egui::Context::default();
+        let mut app = EditorApp::empty();
+        app.set_project(p);
+        for confirm in [false, true] {
+            assert!(!app.relocate_resource(&ctx, &old, &new));
+            assert_eq!(app.project.as_ref().unwrap().json, before);
+            app.resolve_atlas_remap(&ctx, confirm);
+        }
+        let p = app.project.as_mut().unwrap();
+        assert_eq!(p.tileset(uid).unwrap()["relPath"], "new.png");
+        assert_eq!(p.tileset(uid).unwrap()["pxWid"], 32);
+        assert_eq!(p.json["levelEditor"], raw);
+        assert!(app.history.undo(p));
+        assert_eq!(p.json, before);
+    }
+
+    #[test]
+    fn external_animation_crop_waits_for_confirmation_and_undo_restores_all_refs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Water.png");
+        image::RgbaImage::new(32, 16).save(&path).unwrap();
+        let mut p = Project::new();
+        let uid = p.add_tileset(&path, 16, 64, 16).unwrap();
+        let raw = json!({"version":1,"tileAnimations":[{"tilesetUid":uid,"baseTileId":0,"startMode":"Sync","frames":[{"tileId":1,"durationMs":100},{"tileId":3,"durationMs":240}]}]});
+        p.json["levelEditor"] = raw.clone();
+        let mut app = EditorApp::empty();
+        app.set_project(p);
+        let ctx = egui::Context::default();
+        app.changed_resources(&ctx, vec![path.clone()]);
+        pump_until(&mut app, &ctx, |app| app.resource_checks.is_empty());
+        assert_eq!(
+            app.project.as_ref().unwrap().tileset(uid).unwrap()["pxWid"],
+            64
+        );
+        assert_eq!(app.project.as_ref().unwrap().json["levelEditor"], raw);
+        assert!(!app.dirty);
+        app.resolve_atlas_remap(&ctx, false);
+        assert_eq!(app.project.as_ref().unwrap().json["levelEditor"], raw);
+        app.changed_resources(&ctx, vec![path.clone()]);
+        pump_until(&mut app, &ctx, |app| app.resource_checks.is_empty());
+        app.resolve_atlas_remap(&ctx, true);
+        let p = app.project.as_mut().unwrap();
+        assert_eq!(p.tileset(uid).unwrap()["pxWid"], 32);
+        assert_eq!(
+            p.json["levelEditor"]["tileAnimations"][0]["frames"],
+            json!([{"tileId":1,"durationMs":100}])
+        );
+        assert!(app.history.undo(p));
+        assert_eq!(p.tileset(uid).unwrap()["pxWid"], 64);
+        assert_eq!(p.json["levelEditor"], raw);
+    }
     #[test]
     fn chinese_resource_prompt_and_relocation_keep_original_file_names() {
         let directory = tempfile::tempdir().unwrap();

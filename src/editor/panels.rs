@@ -13,7 +13,7 @@ mod image_picker;
 #[path = "layer_settings_tests.rs"]
 mod layer_settings_tests;
 #[path = "panel_layout.rs"]
-mod panel_layout;
+pub(in crate::app) mod panel_layout;
 #[path = "rule_batch.rs"]
 mod rule_batch;
 #[path = "rule_detail.rs"]
@@ -249,6 +249,7 @@ impl EditorApp {
             Panel::Fields => self.field_properties(ui),
             Panel::Enums => self.enum_properties(ui),
             Panel::Tilesets => self.tileset_properties(ui),
+            Panel::TileAnimations => self.tile_animation_panel(ui),
             Panel::Rules => self.rule_list(ui, ui.available_height()),
             Panel::Settings => self.settings_properties(ui),
             Panel::Export => self.export_properties(ui),
@@ -2752,8 +2753,7 @@ impl EditorApp {
             }
         });
         if source_controls::button(ui, "Delete tileset").clicked() {
-            self.edit_recoverable("Tileset deleted", |p| p.remove_definition("tilesets", uid));
-            self.definition_uid = None;
+            self.request_definition_removal(ui.ctx(), "tilesets", uid);
         }
     }
 
@@ -2849,8 +2849,21 @@ impl EditorApp {
                 return;
             }
         };
-        let recoverable = image_changed
-            || geometry_changed
+        if !remove_image && (image_changed || geometry_changed) {
+            self.request_tileset_remap(
+                ctx,
+                resources::TilesetUpdate {
+                    uid,
+                    patch,
+                    mode: options.mode,
+                    allow_loss: options.allow_loss,
+                    external: false,
+                    reload,
+                },
+            );
+            return;
+        }
+        let recoverable = remove_image
             || patch.get("tagsSourceEnumUid").is_some() && tileset_has_marked_tiles(def);
         let operation = |p: &mut Project| {
             if remove_image {
@@ -2867,13 +2880,8 @@ impl EditorApp {
         } else {
             self.edit("Tileset changed", operation)
         };
-        if let Some(count) = discarded {
-            if count > 0 {
-                self.status = format!("Tileset changed; removed {count} references");
-            }
-            if let Some(path) = reload {
-                self.retry_resource(ctx, &path);
-            }
+        if let Some(count) = discarded.filter(|count| *count > 0) {
+            self.status = format!("Tileset changed; removed {count} references");
         }
     }
 
@@ -3365,6 +3373,41 @@ fn normalize_background_patch(level: &Value, patch: &mut Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unknown_animation_tileset_form_waits_even_with_loss_checkbox_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("atlas.png");
+        image::RgbaImage::new(64, 32).save(&path).unwrap();
+        let mut p = Project::new();
+        let uid = p.add_tileset(&path, 16, 64, 32).unwrap();
+        let raw = json!({"version":2,"tileAnimations":[{"tilesetUid":uid}]});
+        p.json["levelEditor"] = raw.clone();
+        let before = p.json.clone();
+        let def = p.tileset(uid).unwrap().clone();
+        let ctx = egui::Context::default();
+        let mut app = EditorApp::empty();
+        app.set_project(p);
+        for confirmed in [false, true] {
+            app.apply_tileset_form_patch(
+                &ctx,
+                &def,
+                json!({"tileGridSize":32}),
+                RemapOptions {
+                    mode: ldtk_core::TilesetRemap::TileIds,
+                    allow_loss: true,
+                    clear_overrides: false,
+                },
+            );
+            assert_eq!(app.project.as_ref().unwrap().json, before);
+            app.resolve_atlas_remap(&ctx, confirmed);
+        }
+        let p = app.project.as_mut().unwrap();
+        assert_eq!(p.tileset(uid).unwrap()["tileGridSize"], 32);
+        assert_eq!(p.json["levelEditor"], raw);
+        assert!(app.history.undo(p));
+        assert_eq!(p.json, before);
+    }
 
     #[test]
     fn tileset_remapping_uses_the_shared_keyboard_navigable_select() {

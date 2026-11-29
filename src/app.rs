@@ -87,6 +87,8 @@ pub(crate) use settings::Settings;
 mod shortcuts;
 #[path = "editor/text_editor.rs"]
 mod text_editor;
+#[path = "editor/tile_animation_panel.rs"]
+mod tile_animation_panel;
 #[path = "editor/tools.rs"]
 mod tools;
 #[path = "editor/ui_commit.rs"]
@@ -207,6 +209,7 @@ enum Panel {
     Entities,
     Enums,
     Tilesets,
+    TileAnimations,
     Help,
     Entity,
     World,
@@ -281,6 +284,7 @@ pub struct EditorApp {
     stroke_erase: bool,
     stroke_waiting_for_level: bool,
     last_cell: Option<[i32; 2]>,
+    picking_map_brush: bool,
     brush_preview_waits_for_pointer: bool,
     entity_eraser_preview: bool,
     neighbor_level_press: bool,
@@ -321,10 +325,13 @@ pub struct EditorApp {
     random_tiles: bool,
     tile_stacking: bool,
     render_auto: bool,
+    animation_cache: Option<canvas::animation::AnimationCache>,
+    animation_started_at: Option<f64>,
     tile_tags: bool,
     gesture: Option<tools::Gesture>,
     tile_rect: [i32; 4],
     atlas_selection: Option<(i64, Vec<i32>)>,
+    tile_animation_editor: tile_animation_panel::TileAnimationEditor,
     definition_uid: Option<i64>,
     field_owner: Option<i64>,
     field_uid: Option<i64>,
@@ -376,6 +383,7 @@ pub struct EditorApp {
     crash: Option<(String, Option<PathBuf>)>,
     last_chance: Option<(String, Instant)>,
     resource_missing: Vec<(PathBuf, Vec<i64>, String)>,
+    atlas_remaps: std::collections::VecDeque<resources::PendingAtlasRemap>,
     level_resize: Option<level_resize::LevelResize>,
     preview_tile: Option<i32>,
     clicktrap: bool,
@@ -520,6 +528,7 @@ impl EditorApp {
             stroke_erase: false,
             stroke_waiting_for_level: false,
             last_cell: None,
+            picking_map_brush: false,
             brush_preview_waits_for_pointer: false,
             entity_eraser_preview: false,
             neighbor_level_press: false,
@@ -560,10 +569,13 @@ impl EditorApp {
             random_tiles: false,
             tile_stacking: true,
             render_auto: true,
+            animation_cache: None,
+            animation_started_at: None,
             tile_tags: false,
             gesture: None,
             tile_rect: [0, 0, 1, 1],
             atlas_selection: None,
+            tile_animation_editor: Default::default(),
             definition_uid: None,
             field_owner: None,
             field_uid: None,
@@ -615,6 +627,7 @@ impl EditorApp {
             crash: None,
             last_chance: None,
             resource_missing: Vec::new(),
+            atlas_remaps: Default::default(),
             level_resize: None,
             preview_tile: None,
             clicktrap: false,
@@ -662,6 +675,9 @@ impl EditorApp {
         project: Project,
         snapshot: Option<ldtk_core::FilesystemSnapshot>,
     ) {
+        self.tile_animation_editor = Default::default();
+        self.animation_cache = None;
+        self.animation_started_at = None;
         self.open_rule_groups = project.json["defs"]["layers"]
             .as_array()
             .into_iter()
@@ -745,9 +761,11 @@ impl EditorApp {
         self.rebuilding_auto_layers = None;
         self.auto_layer_rebuild_progress = None;
         self.resource_missing.clear();
+        self.atlas_remaps.clear();
         self.hidden.clear();
         self.dirty = false;
         self.clear_stroke_controls();
+        self.picking_map_brush = false;
         self.brush_preview_waits_for_pointer = false;
         self.entity_eraser_preview = false;
         self.neighbor_level_press = false;
@@ -903,6 +921,8 @@ impl EditorApp {
                     self.finish_settings_dialog(ctx);
                 }
                 self.project = None;
+                self.animation_cache = None;
+                self.animation_started_at = None;
                 self.external_changes = None;
                 self.suggest_backups = false;
                 self.quick_notification = None;
@@ -1162,6 +1182,16 @@ impl EditorApp {
             let now = ctx.input(|i| i.time);
             ctx.request_repaint_after(std::time::Duration::from_secs_f64((deadline - now).max(0.)));
         }
+        let linear_drag = self.linear_drag_preview();
+        let tile_animation =
+            (!self.world && self.settings.bool("previewTileAnimations")).then(|| {
+                let now = ctx.input(|i| i.time);
+                let start = *self.animation_started_at.get_or_insert(now);
+                let cache = self
+                    .animation_cache
+                    .get_or_insert_with(|| canvas::animation::AnimationCache::new(project));
+                (&*cache, (now - start).max(0.) * 1000.)
+            });
         self.visible_tiles = canvas::draw(
             painter,
             rect,
@@ -1189,8 +1219,9 @@ impl EditorApp {
                 rulers: true,
                 guides: self.grid,
                 async_paint: self.async_paint.as_ref(),
+                tile_animation,
             },
-            self.linear_drag_preview(),
+            linear_drag,
             &mut self.assets,
         );
     }
@@ -1330,6 +1361,7 @@ impl EditorApp {
             Panel::Entities => "Entities",
             Panel::Enums => "Enums",
             Panel::Tilesets => "Tilesets",
+            Panel::TileAnimations => "Tile animations",
             Panel::Help => "Help & shortcuts",
             Panel::Entity => "Entity instance",
             Panel::World => "World",

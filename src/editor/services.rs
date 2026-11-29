@@ -373,6 +373,7 @@ impl EditorApp {
                     }
                     self.discard_unused_images(&saved.project);
                     self.project = Some(saved.project);
+                    self.animation_cache = None;
                     self.dirty = false;
                     self.history.clear_modified_levels();
                     self.file_snapshot = snapshot;

@@ -292,7 +292,11 @@ fn collect_resource_paths<'a>(value: &'a Value, paths: &mut BTreeSet<&'a str>) {
     match value {
         Value::Object(object) => {
             let mut file_field = None;
+            let project_root = object.contains_key("defs");
             for (key, value) in object {
+                if project_root && key == "levelEditor" {
+                    continue;
+                }
                 match key.as_str() {
                     "relPath" | "externalRelPath" | "bgRelPath" | "__tilesetRelPath" => {
                         if let Some(path) = value.as_str().filter(|path| !path.is_empty()) {
@@ -356,6 +360,8 @@ mod tests {
         std::fs::write(&atlas, b"atlas").unwrap();
         let mut project = Project::new();
         project.path = Some(root.clone());
+        project.json["levelEditor"] =
+            json!({"version":2, "tileAnimations":[{"relPath":"unknown-animation-data"}]});
         project.json["extension"] = json!([
             {"relPath":"atlas.png"},
             {"type":"F_File","defaultOverride":{"params":[absolute]}},

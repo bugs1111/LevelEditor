@@ -572,6 +572,7 @@ impl EditorApp {
                     ui,
                     "Editing commands",
                     &[
+                        ("I", "Click the map to sample a brush (Esc to cancel)"),
                         ("ALT mouseleft", "Select a single element"),
                         (
                             "SHIFT ALT mouseleft",

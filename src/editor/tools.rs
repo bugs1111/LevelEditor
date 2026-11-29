@@ -264,6 +264,9 @@ impl EditorApp {
                     self.history.mark_level_modified(level);
                 }
                 if changed {
+                    if key.is_none() {
+                        self.animation_cache = None;
+                    }
                     if definitions.as_ref().is_some_and(|before| {
                         before["entities"] != project.json["defs"]["entities"]
                     }) {
@@ -301,6 +304,7 @@ impl EditorApp {
         self.finish_stroke();
         if let Some(project) = &mut self.project {
             self.dirty |= self.history.undo(project);
+            self.animation_cache = None;
             self.history.clear_level_timelines();
         }
         self.panel = None;
@@ -1266,6 +1270,7 @@ impl EditorApp {
             || ui_fields::enum_picker::is_open(ctx)
             || self.command_open
             || !self.resource_missing.is_empty()
+            || !self.atlas_remaps.is_empty()
             || self.crash.is_some()
             || self.clicktrap
             || text_editor::is_open(ctx)
@@ -1313,7 +1318,11 @@ impl EditorApp {
             self.camera_drag = None;
             return;
         }
-        if !self.picking_entity_ref()
+        if self.picking_field() {
+            self.picking_map_brush = false;
+        }
+        if !self.picking_map_brush
+            && !self.picking_entity_ref()
             && (self.world || !self.picking_point() || self.level_resize.is_some())
             && self.level_resize_input(ctx, rect, response, None)
         {
@@ -1379,6 +1388,33 @@ impl EditorApp {
                     .is_none_or(|layer| layer == response.layer_id)
             {
                 self.report_canvas_notice(notifications::CanvasNotice::CannotEditBackup);
+            }
+            return;
+        }
+        if self.picking_map_brush {
+            let press = ctx.input(|input| {
+                input.events.iter().find_map(|event| match event {
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        ..
+                    } => Some(*pos),
+                    _ => None,
+                })
+            });
+            if let Some(pos) = press
+                && response.interact_rect.contains(pos)
+                && ctx
+                    .layer_id_at(pos)
+                    .is_none_or(|layer| layer == response.layer_id)
+                && let (Some(project), Some(key)) = (&self.project, self.selected)
+            {
+                let (world, _) =
+                    self.canvas_pointer_pixels(project, key, rect, pos, ctx.pixels_per_point());
+                if self.sample_map_brush(world) {
+                    self.picking_map_brush = false;
+                }
             }
             return;
         }

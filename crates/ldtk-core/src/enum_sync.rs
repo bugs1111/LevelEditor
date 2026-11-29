@@ -498,7 +498,9 @@ impl Project {
             {
                 e["identifier"] = json!(to);
             }
-            rename_enum_types(&mut candidate.json, from, to);
+            for field in candidate.native_root_values_mut() {
+                rename_enum_types(field, from, to);
+            }
             for level in candidate.external_levels.values_mut() {
                 rename_enum_types(level, from, to);
             }
@@ -529,7 +531,9 @@ impl Project {
             let new = parsed.iter().find(|p| p.identifier == id);
             if new.is_none() {
                 report.removed.push(id.into());
-                let is_used = used(&candidate.json, id, enum_uid, None)
+                let is_used = candidate
+                    .native_root_values()
+                    .any(|v| used(v, id, enum_uid, None))
                     || candidate
                         .external_levels
                         .values()
@@ -556,7 +560,9 @@ impl Project {
                         "rename target {id}.{to} not in source"
                     )));
                 }
-                let in_use = used(&candidate.json, id, enum_uid, Some(value_id))
+                let in_use = candidate
+                    .native_root_values()
+                    .any(|v| used(v, id, enum_uid, Some(value_id)))
                     || candidate
                         .external_levels
                         .values()
@@ -600,7 +606,9 @@ impl Project {
                     }
                 }
             }
-            remap_field_values(&mut candidate.json, &id, enum_uid, &from, to.as_deref());
+            for field in candidate.native_root_values_mut() {
+                remap_field_values(field, &id, enum_uid, &from, to.as_deref());
+            }
             for level in candidate.external_levels.values_mut() {
                 remap_field_values(level, &id, enum_uid, &from, to.as_deref());
             }

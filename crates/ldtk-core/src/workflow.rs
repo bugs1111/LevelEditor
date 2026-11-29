@@ -66,7 +66,10 @@ pub(crate) fn alloc_uids(p: &mut Project, count: usize) -> Result<Range<i64>> {
         }
     }
     let first = p.json["nextUid"].as_i64().unwrap_or(0).max(
-        max(&p.json)
+        p.native_root_values()
+            .map(max)
+            .max()
+            .unwrap_or(-1)
             .checked_add(1)
             .ok_or_else(|| invalid("UID overflow"))?,
     );
@@ -818,7 +821,24 @@ impl Project {
         })
     }
     pub fn remove_definition(&mut self, kind: &str, uid: i64) -> Result<()> {
+        self.remove_definition_with_animation_loss(kind, uid, false)
+    }
+    pub fn remove_definition_with_animation_loss(
+        &mut self,
+        kind: &str,
+        uid: i64,
+        allow_loss: bool,
+    ) -> Result<()> {
         self.edit_document(|p| {
+            if kind == "tilesets" {
+                let animations = p.tile_animations();
+                if !allow_loss && animations.has_unknown_references(uid) {
+                    return Err(invalid(
+                        "continuing may invalidate preserved animation references",
+                    ));
+                }
+                p.remap_animation_tiles(animations, uid, true, |_| None)?;
+            }
             let defs = p.json["defs"][kind]
                 .as_array_mut()
                 .ok_or_else(|| invalid("definition kind missing"))?;
@@ -890,7 +910,9 @@ impl Project {
                 }
             }
             if kind == "tilesets" {
-                clear_tileset_references(&mut p.json, uid);
+                for field in p.native_root_values_mut() {
+                    clear_tileset_references(field, uid);
+                }
                 for l in p.external_levels.values_mut() {
                     clear_tileset_references(l, uid);
                 }

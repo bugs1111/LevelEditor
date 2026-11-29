@@ -897,7 +897,11 @@ fn rewrite_moved_resources(value: &mut Value, old: &Path, new: &Path, base: &Pat
         Value::Object(o) => {
             let file = is_file_path_field(o);
             let level = o.contains_key("layerInstances");
+            let project_root = o.contains_key("defs");
             for (k, v) in o {
+                if project_root && k == "levelEditor" {
+                    continue;
+                }
                 if matches!(
                     k.as_str(),
                     "relPath" | "bgRelPath" | "__tilesetRelPath" | "externalRelPath"

@@ -910,6 +910,18 @@ impl History {
         let iid = p.level(key).and_then(|level| level["iid"].as_str());
         iid.is_some() && self.redo.iter().any(|a| a.level_iid.as_deref() == iid)
     }
+    /// A panel-scoped shortcut may only consume a change to its own project field.
+    pub fn next_change_only_touches(&self, field: &str, redo: bool) -> bool {
+        let stack = if redo { &self.redo } else { &self.undo };
+        stack.last().is_some_and(|action| {
+            action.level_iid.is_none()
+                && action.grid_presence.is_empty()
+                && !action.changes.is_empty()
+                && action.changes.iter().all(
+                    |change| matches!(change.path.first(), Some(Segment::Key(key)) if key == field),
+                )
+        })
+    }
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
