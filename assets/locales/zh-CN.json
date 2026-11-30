@@ -1,7 +1,9 @@
 {
   "Pixem Team": "Pixem 团队",
-  "We rebuilt LDtk in Rust and added support for English and Simplified Chinese. Through MCP, an AI assistant can read and edit your level data.": "我们用 Rust 重写了 LDtk，并加入了简体中文和英语支持。通过 MCP，你可以让 AI 助手读取和编辑关卡数据。",
-  "Our tile animation templates show how a few frames can bring a map to life. Start with a rippling lake, a flowing waterfall, or a pool of bubbling lava.": "从图块动画模板入手，只用几帧，就能让湖面泛起涟漪、瀑布沿崖流下、熔岩翻滚冒泡。",
+  "LDtk, rebuilt in Rust": "用 Rust 重写的 LDtk",
+  "1. Design levels in English or Simplified Chinese. Switch languages at any time.": "1. 随时切换简体中文和英语，用熟悉的语言设计关卡。",
+  "2. Connect an AI assistant through MCP to read and edit your level data.": "2. 通过 MCP 连接 AI 助手，读取和编辑关卡数据。",
+  "3. Animate lakes, waterfalls, and lava with tile animation templates.": "3. 使用图块动画模板，让湖面泛起涟漪、瀑布沿崖流下、岩浆翻滚冒泡。",
   "GitHub repository": "GitHub 仓库",
   "Pixem website": "Pixem 官网",
   "Animated Tiles Molten Spring": "图块动画 · 熔泉",

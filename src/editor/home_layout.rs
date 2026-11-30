@@ -3,6 +3,12 @@ use super::*;
 const HELP_DARKER: Color32 = Color32::from_rgb(39, 63, 47);
 const PIXEM_TEAL: Color32 = Color32::from_rgb(30, 104, 98);
 
+#[derive(Clone, Copy)]
+enum HomeAbout {
+    Support,
+    Pixem,
+}
+
 fn child(ui: &mut egui::Ui, rect: Rect, id: &str) -> egui::Ui {
     let mut child = ui.new_child(
         egui::UiBuilder::new()
@@ -562,8 +568,7 @@ impl EditorApp {
             FontId::proportional(12.),
             theme::LIGHT,
         );
-        self.home_support_dialog(ctx);
-        self.home_team_dialog(ctx);
+        self.home_about_dialog(ctx);
         self.home_backup_delete_dialog(ctx);
         self.recent_directory_color_dialog(ctx);
         if let Some(action) = action {
@@ -1040,8 +1045,9 @@ impl EditorApp {
         );
         panels::source_controls::decorate(ui, &support);
         if support.clicked() {
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(egui::Id::new("home-support-open"), true));
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(egui::Id::new("home-about-dialog"), HomeAbout::Support)
+            });
         }
         let team = left_button(
             ui,
@@ -1053,8 +1059,9 @@ impl EditorApp {
         );
         panels::source_controls::decorate(ui, &team);
         if team.clicked() {
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(egui::Id::new("home-team-open"), true));
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(egui::Id::new("home-about-dialog"), HomeAbout::Pixem)
+            });
         }
         for (label, url, icon) in [
             (
@@ -1098,118 +1105,209 @@ impl EditorApp {
         }
     }
 
-    fn home_team_dialog(&mut self, ctx: &egui::Context) {
-        let id = egui::Id::new("home-team-open");
-        if !ctx.data(|data| data.get_temp::<bool>(id).unwrap_or(false)) {
+    fn home_about_dialog(&mut self, ctx: &egui::Context) {
+        let id = egui::Id::new("home-about-dialog");
+        let Some(page) = ctx.data(|data| data.get_temp::<HomeAbout>(id)) else {
             return;
-        }
-        let response = egui::Modal::new(id)
-            .frame(project_dialogs::dialog_frame(16).fill(theme::DARK))
-            .backdrop_color(Color32::from_rgba_unmultiplied(84, 93, 115, 204))
-            .show(ctx, |ui| {
-                ui.set_width((ctx.content_rect().width() - 56.).clamp(1., 480.));
-                egui::ScrollArea::vertical()
-                    .max_height((ctx.content_rect().height() - 56.).max(1.))
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 14.;
-                        let size = egui::vec2(ui.available_width(), 112.);
-                        let (header, _) = ui.allocate_exact_size(size, Sense::hover());
-                        if let Some(texture) = self.assets.builtin(
-                            ctx, "home-pixem", include_bytes!("../../assets/img/pixem_games.png"),
-                        ) {
-                            paint_contained(
-                                ui.painter(), &texture,
-                                header.shrink2(egui::vec2(32., 8.)), egui::Align2::CENTER_CENTER,
-                            );
-                        }
-                        let close_rect = Rect::from_min_size(
-                            header.right_top() - egui::vec2(24., 0.), Vec2::splat(24.),
-                        );
-                        let icon = egui::Image::new(egui::include_image!("../../assets/icons/close.png"))
-                            .fit_to_exact_size(Vec2::splat(16.));
-                        let close = ui.place(close_rect, egui::Button::image(icon));
-                        if close.on_hover_text(locale::tr(ui, "Close")).clicked() {
-                            ui.close();
-                        }
-                        for paragraph in [
-                            "We rebuilt LDtk in Rust and added support for English and Simplified Chinese. Through MCP, an AI assistant can read and edit your level data.",
-                            "Our tile animation templates show how a few frames can bring a map to life. Start with a rippling lake, a flowing waterfall, or a pool of bubbling lava.",
-                        ] {
-                            ui.add(egui::Label::new(locale::tr(ui, paragraph)).wrap());
-                        }
-                        ui.horizontal(|ui| {
-                            let width = (ui.available_width() - ui.spacing().item_spacing.x) * 0.5;
-                            for (label, url) in [
-                                ("GitHub repository", "https://github.com/bugs1111/leveleditor"),
-                                ("Pixem website", "https://pixem.games"),
-                            ] {
-                                if project_dialogs::action_with_width(ui, label, false, width).clicked() {
-                                    ctx.open_url(egui::OpenUrl::new_tab(url));
-                                }
-                            }
-                        });
-                    });
-            });
-        if response.should_close() {
-            ctx.data_mut(|data| data.remove::<bool>(id));
-        }
-    }
-
-    fn home_support_dialog(&mut self, ctx: &egui::Context) {
-        let id = egui::Id::new("home-support-open");
-        if !ctx.data(|data| data.get_temp::<bool>(id).unwrap_or(false)) {
-            return;
-        }
-        let mut close = false;
-        let frame = egui::Frame::new()
+        };
+        let size = egui::vec2(740., 640.)
+            .min((ctx.content_rect().size() - Vec2::splat(24.)).max(Vec2::splat(1.)));
+        let frame = project_dialogs::dialog_frame(0)
             .fill(theme::DARK)
             .corner_radius(8)
-            .inner_margin(20)
             .shadow(egui::epaint::Shadow {
                 offset: [0, 0],
                 blur: 48,
                 spread: 0,
                 color: Color32::BLACK,
             });
-        let response=egui::Modal::new(id).area(egui::Modal::default_area(id).default_size(egui::vec2(740.,(ctx.content_rect().height()-40.).max(200.)))).frame(frame)
-            .backdrop_color(Color32::from_rgba_unmultiplied(84,93,115,204)).show(ctx,|ui| {
-                ui.set_width(700.);
-                egui::ScrollArea::vertical().max_height((ctx.content_rect().height()-80.).max(200.)).show(ui,|ui|{
-                    let (header,_)=ui.allocate_exact_size(egui::vec2(700.,344.),Sense::hover());
-                    let header=Rect::from_min_max(header.min-egui::vec2(20.,20.),header.max+egui::vec2(20.,0.));
-                    ui.painter().rect_filled(header,8.,Color32::BLACK);
-                    #[cfg(all(target_os = "macos", feature = "mac-app-store"))]
-                    ui.painter().text(
-                        header.center(), egui::Align2::CENTER_CENTER, "LDtk by Sébastien Bénard",
-                        FontId::new(30., egui::FontFamily::Name("heading".into())), theme::ACCENT,
-                    );
-                    #[cfg(not(all(target_os = "macos", feature = "mac-app-store")))]
-                    if let Some(texture)=self.assets.builtin(ctx,"home-deepnight",include_bytes!("../../assets/img/deepnight.png")) {
-                        paint_contained(ui.painter(),&texture,header.shrink2(egui::vec2(64.,32.)),egui::Align2::CENTER_CENTER);
-                    }
-                    let exit=Rect::from_min_size(header.right_top()+egui::vec2(-28.,8.),Vec2::splat(20.));
-                    egui::Image::new(egui::include_image!("../../assets/icons/close.png")).paint_at(ui,exit);
-                    close|=ui.interact(exit,id.with("close"),Sense::click()).clicked();
-                    ui.add_space(32.);
-                    for title in ["LDtk is \"pay-what-you-want, including free\",","even for commercial projects :)"] {
-                        let (rect,_)=ui.allocate_exact_size(egui::vec2(700.,31.),Sense::hover());
-                        ui.painter().text(rect.center(),egui::Align2::CENTER_CENTER,locale::tr(ui, title),FontId::new(25.6,egui::FontFamily::Name("heading".into())),theme::ACCENT);
-                    }
-                    ui.add_space(32.);
-                    ui.label(RichText::new(locale::tr(ui, "Everything you will create with it will be fully yours: you are free to use these creations as you wish. If you want to financially support my work, you have various ways to do so:")).size(16.));
-                    ui.add_space(32.);
-                    ui.horizontal(|ui|{
-                        ui.spacing_mut().item_spacing.x=2.;
-                        for (index,(label,url)) in [("Buy once on Itch.io","https://deepnight.itch.io/ldtk/purchase"),("Become a GitHub sponsor","https://github.com/sponsors/deepnight"),("Check my Steam games","https://ldtk.io/go/steam")].into_iter().enumerate() {
-                            let fill=if index==0{Color32::from_rgb(227,77,0)}else{Color32::from_rgb(42,115,171)};
-                            if panels::source_controls::add_sized_button(ui,[232.,56.],egui::Button::new(RichText::new(locale::tr(ui, label)).font(FontId::new(14.667,egui::FontFamily::Name("panel-title".into())))).fill(fill).corner_radius(0).stroke(Stroke::NONE)).clicked(){ctx.open_url(egui::OpenUrl::new_tab(url));}
+        let (titles, paragraphs, links): (&[&str], &[&str], &[_]) = match page {
+            HomeAbout::Pixem => (
+                &["LDtk, rebuilt in Rust"],
+                &[
+                    "1. Design levels in English or Simplified Chinese. Switch languages at any time.",
+                    "2. Connect an AI assistant through MCP to read and edit your level data.",
+                    "3. Animate lakes, waterfalls, and lava with tile animation templates.",
+                ],
+                &[
+                    (
+                        "GitHub repository",
+                        "https://github.com/bugs1111/leveleditor",
+                    ),
+                    ("Pixem website", "https://pixem.games"),
+                ],
+            ),
+            HomeAbout::Support => (
+                &[
+                    "LDtk is \"pay-what-you-want, including free\",",
+                    "even for commercial projects :)",
+                ],
+                &[
+                    "Everything you will create with it will be fully yours: you are free to use these creations as you wish. If you want to financially support my work, you have various ways to do so:",
+                ],
+                &[
+                    (
+                        "Buy once on Itch.io",
+                        "https://deepnight.itch.io/ldtk/purchase",
+                    ),
+                    (
+                        "Become a GitHub sponsor",
+                        "https://github.com/sponsors/deepnight",
+                    ),
+                    ("Check my Steam games", "https://ldtk.io/go/steam"),
+                ],
+            ),
+        };
+        let response = egui::Modal::new(id)
+            .area(egui::Modal::default_area(id).default_size(size))
+            .frame(frame)
+            .backdrop_color(Color32::from_rgba_unmultiplied(84, 93, 115, 204))
+            .show(ctx, |ui| {
+                let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                let padding = (size.y * 0.035).clamp(6., 20.);
+                // Lay out the actions and copy first so wrapping only reduces the logo area.
+                let mut body = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(rect.shrink(padding))
+                        .layout(egui::Layout::bottom_up(egui::Align::Min)),
+                );
+                body.spacing_mut().item_spacing.y = 0.;
+                let width = body.available_width();
+                let gap = 2.;
+                let count = links.len() as f32;
+                let button_width = (width - (count - 1.) * gap).max(0.) / count;
+                let button_padding = body.spacing().button_padding * 2.;
+                let font = FontId::new(14.667, egui::FontFamily::Name("panel-title".into()));
+                let buttons = links
+                    .iter()
+                    .map(|&(label, url)| {
+                        let text = body.painter().layout(
+                            locale::tr(ui, label).to_owned(),
+                            font.clone(),
+                            Color32::PLACEHOLDER,
+                            (button_width - button_padding.x).max(1.),
+                        );
+                        (text, url)
+                    })
+                    .collect::<Vec<_>>();
+                let button_height = buttons
+                    .iter()
+                    .map(|(text, _)| text.size().y + button_padding.y)
+                    .fold(56., f32::max);
+                body.allocate_ui_with_layout(
+                    egui::vec2(width, button_height),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        for (index, (text, url)) in buttons.into_iter().enumerate() {
+                            let fill = if index == 0 {
+                                Color32::from_rgb(227, 77, 0)
+                            } else {
+                                Color32::from_rgb(42, 115, 171)
+                            };
+                            let button = egui::Button::new(text)
+                                .fill(fill)
+                                .corner_radius(0)
+                                .stroke(Stroke::NONE);
+                            if panels::source_controls::add_sized_button(
+                                ui,
+                                [button_width, button_height],
+                                button,
+                            )
+                            .clicked()
+                            {
+                                ctx.open_url(egui::OpenUrl::new_tab(url));
+                            }
                         }
-                    });
-                });
+                    },
+                );
+                body.add_space(padding);
+                for &paragraph in paragraphs.iter().rev() {
+                    body.add(
+                        egui::Label::new(RichText::new(locale::tr(ui, paragraph)).size(16.)).wrap(),
+                    );
+                    body.add_space(padding * 0.4);
+                }
+                body.add_space(padding * 0.6);
+                for &title in titles.iter().rev() {
+                    let galley = body.painter().layout(
+                        locale::tr(ui, title).to_owned(),
+                        FontId::new(25.6, egui::FontFamily::Name("heading".into())),
+                        theme::ACCENT,
+                        width,
+                    );
+                    let (line, _) = body
+                        .allocate_exact_size(egui::vec2(width, galley.size().y), Sense::hover());
+                    body.painter().galley(
+                        line.center() - galley.size() * 0.5,
+                        galley,
+                        theme::ACCENT,
+                    );
+                }
+
+                let height = (body.min_rect().top() - padding - rect.top()).clamp(0., 364.);
+                let header = Rect::from_min_size(rect.min, egui::vec2(rect.width(), height));
+                let corners = egui::CornerRadius {
+                    nw: 8,
+                    ne: 8,
+                    sw: 0,
+                    se: 0,
+                };
+                let shadow = egui::epaint::Shadow {
+                    offset: [0, 5],
+                    blur: 12,
+                    spread: 0,
+                    color: Color32::from_black_alpha(160),
+                };
+                ui.painter_at(rect).add(shadow.as_shape(header, corners));
+                ui.painter().rect_filled(header, corners, Color32::BLACK);
+                let logo = match page {
+                    HomeAbout::Pixem => Some((
+                        "home-pixem",
+                        include_bytes!("../../assets/img/pixem_games.png").as_slice(),
+                    )),
+                    #[cfg(not(all(target_os = "macos", feature = "mac-app-store")))]
+                    HomeAbout::Support => Some((
+                        "home-deepnight",
+                        include_bytes!("../../assets/img/deepnight.png").as_slice(),
+                    )),
+                    #[cfg(all(target_os = "macos", feature = "mac-app-store"))]
+                    HomeAbout::Support => None,
+                };
+                if let Some((name, bytes)) = logo {
+                    if let Some(texture) = self.assets.builtin(ctx, name, bytes) {
+                        let inset = egui::vec2(header.width() * 0.085, header.height() * 0.09);
+                        paint_contained(
+                            ui.painter(),
+                            &texture,
+                            header.shrink2(inset),
+                            egui::Align2::CENTER_CENTER,
+                        );
+                    }
+                } else {
+                    ui.painter().text(
+                        header.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "LDtk by Sébastien Bénard",
+                        FontId::new(30., egui::FontFamily::Name("heading".into())),
+                        theme::ACCENT,
+                    );
+                }
+                let close =
+                    Rect::from_min_size(rect.right_top() + egui::vec2(-32., 4.), Vec2::splat(28.));
+                egui::Image::new(egui::include_image!("../../assets/icons/close.png"))
+                    .paint_at(ui, close.shrink(4.));
+                if ui
+                    .interact(close, id.with("close"), Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(locale::tr(ui, "Close"))
+                    .clicked()
+                {
+                    ui.close();
+                }
             });
-        if close || response.should_close() {
-            ctx.data_mut(|data| data.insert_temp(id, false));
+        if response.should_close() {
+            ctx.data_mut(|data| data.remove::<HomeAbout>(id));
         }
     }
 }
@@ -1247,7 +1345,7 @@ mod tests {
             .iter()
             .find_map(|shape| match &shape.shape {
                 egui::Shape::Text(text) if text.galley.job.text == needle => {
-                    Some(Rect::from_min_size(text.pos, text.galley.size()))
+                    Some(text.galley.rect.translate(text.pos.to_vec2()))
                 }
                 _ => None,
             })
@@ -1780,6 +1878,68 @@ mod tests {
             close.width() <= 27. && close.height() <= 27.,
             "source icon button must not inherit general button padding: {close:?}"
         );
+    }
+
+    #[test]
+    fn about_pages_fit_the_same_frame_with_numbered_features_above_the_actions() {
+        let mut app = EditorApp::empty();
+        for screen in [egui::vec2(1280., 800.), egui::vec2(480., 400.)] {
+            for language in [
+                locale::Language::English,
+                locale::Language::SimplifiedChinese,
+            ] {
+                let ctx = egui::Context::default();
+                locale::configure(&ctx, language);
+                let id = egui::Id::new("home-about-dialog");
+                for page in [HomeAbout::Support, HomeAbout::Pixem] {
+                    ctx.data_mut(|data| data.insert_temp(id, page));
+                    let mut draw = || {
+                        ctx.run(
+                            egui::RawInput {
+                                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, screen)),
+                                ..Default::default()
+                            },
+                            |ctx| app.home_about_dialog(ctx),
+                        )
+                    };
+                    draw();
+                    let output = draw();
+                    let bounds = ctx.memory(|m| m.area_rect(id)).unwrap();
+                    assert_eq!(
+                        bounds.size(),
+                        egui::vec2(740., 640.).min(screen - Vec2::splat(24.))
+                    );
+                    let last_action = match page {
+                        HomeAbout::Support => "Check my Steam games",
+                        HomeAbout::Pixem => "Pixem website",
+                    };
+                    let footer = text_rect(&output, language.translate(last_action));
+                    assert!(
+                        bounds.contains_rect(footer),
+                        "{last_action}: {footer:?} in {bounds:?}"
+                    );
+                    if matches!(page, HomeAbout::Pixem) {
+                        let mut previous =
+                            text_rect(&output, language.translate("LDtk, rebuilt in Rust"));
+                        for prefix in ["1. ", "2. ", "3. "] {
+                            let row = output
+                                .shapes
+                                .iter()
+                                .find_map(|s| match &s.shape {
+                                    egui::Shape::Text(t) if t.galley.text().starts_with(prefix) => {
+                                        Some(Rect::from_min_size(t.pos, t.galley.size()))
+                                    }
+                                    _ => None,
+                                })
+                                .expect("numbered feature");
+                            assert!(bounds.contains_rect(row) && previous.bottom() < row.top());
+                            previous = row;
+                        }
+                        assert!(previous.bottom() < footer.top());
+                    }
+                }
+            }
+        }
     }
 
     #[test]
