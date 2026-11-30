@@ -1941,7 +1941,13 @@ mod tests {
                                 _ => None,
                             })
                             .expect("Pixem logo panel");
-                        assert!((28.0..=280.0).contains(&header.height()), "{header:?}");
+                        // Wrapped system-font text determines the remaining logo height.
+                        assert!(
+                            header.height() > 0.
+                                && header.height() <= 280.
+                                && bounds.contains_rect(header),
+                            "logo must remain visible inside the dialog: {header:?} in {bounds:?}"
+                        );
                         let intro = output
                             .shapes
                             .iter()
