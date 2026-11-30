@@ -70,7 +70,9 @@ fn check_edits(generated: bool) {
             .shapes
             .iter()
             .filter_map(|s| match &s.shape {
-                egui::Shape::Mesh(m) if m.texture_id == texture => Some(m.vertices.chunks_exact(4)),
+                egui::Shape::Mesh(m) if m.texture_id == texture => {
+                    Some(m.vertices.as_chunks::<4>().0)
+                }
                 _ => None,
             })
             .flatten()
