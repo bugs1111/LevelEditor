@@ -1123,11 +1123,14 @@ impl EditorApp {
             });
         let (titles, paragraphs, links): (&[&str], &[&str], &[_]) = match page {
             HomeAbout::Pixem => (
-                &["LDtk, rebuilt in Rust"],
+                &[],
                 &[
-                    "1. Design levels in English or Simplified Chinese. Switch languages at any time.",
-                    "2. Connect an AI assistant through MCP to read and edit your level data.",
-                    "3. Animate lakes, waterfalls, and lava with tile animation templates.",
+                    "Pixem rebuilt LDtk in Rust. The editor ships without Electron.",
+                    // Linux x86_64 Release, 77f6ffe vs. preview.53cfd539 on Typical_TopDown_example.
+                    "In our Linux test against LDtk 1.5.4 preview, Level Editor 0.1.10 cut the download from 104 to 37 MiB. On the same map, idle memory (process-tree RSS) fell from 868 to 447 MiB and warm startup to editing from 2.8 to 0.54 s.",
+                    "1. Switch between English and Simplified Chinese.",
+                    "2. Read and edit levels with an AI assistant via MCP.",
+                    "3. Animate water and lava with tile animation templates.",
                 ],
                 &[
                     (
@@ -1245,7 +1248,12 @@ impl EditorApp {
                     );
                 }
 
-                let height = (body.min_rect().top() - padding - rect.top()).clamp(0., 364.);
+                let max_logo_height = match page {
+                    HomeAbout::Pixem => 280.,
+                    HomeAbout::Support => 364.,
+                };
+                let height =
+                    (body.min_rect().top() - padding - rect.top()).clamp(0., max_logo_height);
                 let header = Rect::from_min_size(rect.min, egui::vec2(rect.width(), height));
                 let corners = egui::CornerRadius {
                     nw: 8,
@@ -1919,8 +1927,51 @@ mod tests {
                         "{last_action}: {footer:?} in {bounds:?}"
                     );
                     if matches!(page, HomeAbout::Pixem) {
-                        let mut previous =
-                            text_rect(&output, language.translate("LDtk, rebuilt in Rust"));
+                        let header = output
+                            .shapes
+                            .iter()
+                            .find_map(|s| match &s.shape {
+                                egui::Shape::Rect(r)
+                                    if r.corner_radius.nw == 8
+                                        && r.corner_radius.sw == 0
+                                        && r.blur_width == 0. =>
+                                {
+                                    Some(r.rect)
+                                }
+                                _ => None,
+                            })
+                            .expect("Pixem logo panel");
+                        assert!((28.0..=280.0).contains(&header.height()), "{header:?}");
+                        let intro = output
+                            .shapes
+                            .iter()
+                            .find_map(|s| match &s.shape {
+                                egui::Shape::Text(t)
+                                    if t.galley.text().contains("Rust")
+                                        && t.galley.text().contains("Electron") =>
+                                {
+                                    Some(t)
+                                }
+                                _ => None,
+                            })
+                            .expect("native Rust introduction");
+                        assert_eq!(
+                            intro.galley.job.sections[0].format.font_id,
+                            FontId::proportional(16.)
+                        );
+                        assert!(header.bottom() <= intro.visual_bounding_rect().top());
+                        let benchmark = output
+                            .shapes
+                            .iter()
+                            .find_map(|s| match &s.shape {
+                                egui::Shape::Text(t) if t.galley.text().contains("RSS") => {
+                                    Some(t.visual_bounding_rect())
+                                }
+                                _ => None,
+                            })
+                            .expect("benchmark paragraph");
+                        assert!(intro.visual_bounding_rect().bottom() <= benchmark.top());
+                        let mut previous = benchmark;
                         for prefix in ["1. ", "2. ", "3. "] {
                             let row = output
                                 .shapes
