@@ -1499,3 +1499,58 @@ fn preview_154_upstream_blocking_fixture_matches_saved_auto_tiles() {
     }
     assert_eq!(matched, 1);
 }
+
+#[test]
+fn willow_lake_brush_paints_animated_banks_and_retiles_an_erased_corner() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/original/Animated_TopDown_Willow_Lake.ldtk");
+    let mut project = Project::load(file).unwrap();
+    let key = project.level_keys()[0];
+    let index = project.level(key).unwrap()["layerInstances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|layer| layer["__identifier"] == "Lake_Water")
+        .expect("the sample needs an editable Lake_Water layer");
+    let layer = project.layer(key, index).unwrap();
+    let atlas = layer["__tilesetDefUid"].as_i64().unwrap();
+    let saved = layer["autoLayerTiles"].clone();
+    project.rebuild_auto_layers(key).unwrap();
+    assert_eq!(project.layer(key, index).unwrap()["autoLayerTiles"], saved);
+
+    let catalog = project.tile_animations();
+    let at = |p: &Project, x: i32, y: i32| {
+        let tiles = p.layer(key, index).unwrap()["autoLayerTiles"]
+            .as_array()
+            .unwrap();
+        let mut matching = tiles.iter().filter(|t| t["px"] == json!([x * 16, y * 16]));
+        let tile = matching.next()?;
+        assert!(
+            matching.next().is_none(),
+            "overlapping rule outputs at {x},{y}"
+        );
+        let base = tile["t"].as_i64().unwrap();
+        assert!(catalog.animations.iter().any(|a| a.tileset_uid == atlas
+            && a.base_tile_id == base
+            && a.frames.iter().any(|f| f.tile_id != base)));
+        Some((base, tile["f"].as_i64().unwrap()))
+    };
+    let stroke: Vec<_> = (13..16)
+        .flat_map(|y| (0..3).map(move |x| ([x, y], 1)))
+        .collect();
+    assert_eq!(
+        project.paint_int_grid_cells(key, index, &stroke).unwrap(),
+        9
+    );
+    let outer = at(&project, 0, 13).unwrap();
+    let straight = at(&project, 1, 13).unwrap();
+    let center = at(&project, 1, 14).unwrap();
+    assert_ne!(outer, straight);
+    assert_ne!(straight, center);
+    assert!(project.paint_int_grid(key, index, 0, 13, 0).unwrap());
+    assert_eq!(at(&project, 0, 13), None);
+    let inner = at(&project, 1, 14).unwrap();
+    assert!(![outer, straight, center].contains(&inner));
+    assert!(project.paint_int_grid(key, index, 0, 13, 1).unwrap());
+    assert_eq!(at(&project, 1, 14), Some(center));
+}

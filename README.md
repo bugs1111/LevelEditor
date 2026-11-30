@@ -29,7 +29,7 @@ scripts/run examples/original/Typical_TopDown_example.ldtk
 
 在首页「示例」中打开 [Animated Tiles Molten Spring（熔泉洞窟）](examples/original/Animated_Tiles_Molten_Spring.ldtk)，再勾选关卡左侧「显示」中的「预览图块动画」。池塘水面同步起伏，瀑布高光逐行下移，岩浆冒泡，三支火把的火苗各自摇曳。地形和四组动画共用 `Molten_Spring` 图集。点击 T 右侧的「图块动画」即可编辑帧和时长，火把对应主图块 #220。
 
-[Animated TopDown Willow Lake（柳湾湖）](examples/original/Animated_TopDown_Willow_Lake.ldtk) 是俯视水景示例，图集从提供的 `bJPExY.gif` 拆帧整理而成。打开关卡，在「显示」中勾选「预览图块动画」，可以沿着高地溪流一路看到瀑布入湖、岸边拍水、睡莲浮动和石块水线起伏。`Water_Surface` 图层可编辑水流与岸边动画，`Lakeside` 图层可编辑植物和石块。
+[Animated TopDown Willow Lake（柳湾湖）](examples/original/Animated_TopDown_Willow_Lake.ldtk) 是俯视水景示例，图集从提供的 `bJPExY.gif` 拆帧整理而成。在 `Lake_Water` 整数网格层选 `Water`，左键画水、右键擦除。编辑器会按相邻水格自动铺出水面、直岸、凸角和凹角。开启「显示 → 预览图块动画」，新画的岸线会随原湖岸一起起伏；高地溪流、瀑布、睡莲与石块也可同时预览。
 
 脚本使用 `PATH` 上的 Cargo。首次安装 Rust 可运行 `scripts/bootstrap-rust`，rustup 默认使用当前用户的 `~/.cargo` 和 `~/.rustup`。安装后打开新终端即可在各项目中使用。
 
