@@ -1554,3 +1554,71 @@ fn willow_lake_brush_paints_animated_banks_and_retiles_an_erased_corner() {
     assert!(project.paint_int_grid(key, index, 0, 13, 1).unwrap());
     assert_eq!(at(&project, 1, 14), Some(center));
 }
+
+#[test]
+fn willow_lake_terrain_brushes_join_and_retile_without_changing_water() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/original/Animated_TopDown_Willow_Lake.ldtk");
+    let mut p = Project::load(path).unwrap();
+    let key = p.level_keys()[0];
+    let layers = p.level(key).unwrap()["layerInstances"].as_array().unwrap();
+    let terrain = layers
+        .iter()
+        .position(|l| l["__identifier"] == "Terrain")
+        .unwrap();
+    let water = layers
+        .iter()
+        .position(|l| l["__identifier"] == "Lake_Water")
+        .unwrap();
+    assert_eq!(layers[terrain]["__type"], "IntGrid");
+    assert!(layers[terrain]["gridTiles"].as_array().unwrap().is_empty());
+    let saved = layers[terrain]["autoLayerTiles"].clone();
+    let water_before = layers[water].clone();
+    p.rebuild_auto_layers(key).unwrap();
+    assert_eq!(p.layer(key, terrain).unwrap()["autoLayerTiles"], saved);
+    let tile = |p: &Project, x: i32, y: i32| {
+        let layer = p.layer(key, terrain).unwrap();
+        let mut tiles = layer["autoLayerTiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|t| t["px"] == json!([x * 16, y * 16]));
+        let first = tiles.next()?;
+        assert!(tiles.next().is_none());
+        Some((first["t"].as_i64().unwrap(), first["f"].as_i64().unwrap()))
+    };
+    let brush = |name: &str| {
+        let uid = p.layer(key, terrain).unwrap()["layerDefUid"]
+            .as_i64()
+            .unwrap();
+        p.layer_def(uid).unwrap()["intGridValues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["identifier"] == name)
+            .unwrap()["value"]
+            .as_i64()
+            .unwrap() as i32
+    };
+    let (grass, highland) = (brush("Grass"), brush("Highland"));
+    let stroke: Vec<_> = (12..15)
+        .flat_map(|y| (3..6).map(move |x| ([x, y], highland)))
+        .collect();
+    let lawn = tile(&p, 4, 13).unwrap();
+    assert_eq!(p.paint_int_grid_cells(key, terrain, &stroke).unwrap(), 9);
+    let top = tile(&p, 4, 13).unwrap();
+    let face = tile(&p, 4, 14).unwrap();
+    let outer = tile(&p, 3, 14).unwrap();
+    assert_ne!(top, face);
+    assert_ne!(face, outer);
+    assert!(p.paint_int_grid(key, terrain, 3, 14, grass).unwrap());
+    let inner = tile(&p, 4, 13).unwrap();
+    assert!(![top, face, outer].contains(&inner));
+    let restore: Vec<_> = stroke.iter().map(|(xy, _)| (*xy, grass)).collect();
+    p.paint_int_grid_cells(key, terrain, &restore).unwrap();
+    assert_eq!(tile(&p, 4, 13), Some(lawn));
+    assert!(p.paint_int_grid(key, terrain, 3, 14, 0).unwrap());
+    assert_eq!(tile(&p, 3, 14), None);
+    assert_ne!(tile(&p, 4, 13).unwrap(), lawn);
+    assert_eq!(p.layer(key, water).unwrap(), &water_before);
+}
