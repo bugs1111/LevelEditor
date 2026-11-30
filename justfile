@@ -11,7 +11,7 @@ push $message="":
             printf '%s\n' '本次只推送已有提交。要提交当前改动，请运行 just push "提交说明"。' >&2; \
         fi; \
     fi
-    git -c push.default=upstream push
+    git push
 
 # 仅快进更新当前分支
 pull:
