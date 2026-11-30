@@ -1,6 +1,8 @@
 """Exercise the release version policy and tag push without network access."""
 import importlib.util
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -28,7 +30,14 @@ class PublishTests(unittest.TestCase):
             with self.subTest(version=version), self.assertRaises(ValueError):
                 publish.select_version(version, "0.1.1", {"v0.2.2"}, {"v0.3.0"})
 
-    def test_updates_cargo_versions_and_pushes_one_tag_at_main_commit(self):
+    def test_standalone_check_runs_strict_clippy_without_publishing(self):
+        with patch.object(sys, "argv", ["publish.py", "--check"]), patch.object(publish, "run") as run, patch.object(publish, "capture") as capture:
+            publish.main()
+        capture.assert_not_called()
+        self.assertTrue(all(call.args[0] in {"rustup", "rustc", "cargo"} for call in run.call_args_list))
+        run.assert_any_call("cargo", "+stable", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings")
+
+    def test_failed_clippy_preserves_versions_and_retry_pushes_one_tag(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             manifest = root / "Cargo.toml"
@@ -41,11 +50,25 @@ class PublishTests(unittest.TestCase):
                     return "https://github.com/bugs1111/LevelEditor.git"
                 if command[:2] == ("gh", "api"):
                     return "v0.1.0\tfalse\tfalse\nv0.4.0\ttrue\tfalse\nv1.0.0-rc.1\tfalse\ttrue"
+                if command == ("git", "rev-parse", "HEAD"):
+                    return "test-commit"
                 if command[:2] in (("git", "status"), ("git", "ls-remote")):
                     return ""
                 self.fail(f"Unexpected command: {command}")
 
+            def fail_clippy(*command):
+                if "clippy" in command and command[0] == "cargo":
+                    raise subprocess.CalledProcessError(101, command)
+
+            before = manifest.read_bytes(), lock.read_bytes()
             with patch.object(publish, "ROOT", root), patch.object(publish, "capture", side_effect=capture), patch.object(publish, "run") as run:
+                run.side_effect = fail_clippy
+                with self.assertRaises(subprocess.CalledProcessError):
+                    publish.publish(None)
+                self.assertEqual((manifest.read_bytes(), lock.read_bytes()), before)
+                for call in run.call_args_list:
+                    self.assertNotIn(call.args[:2], [("git", "add"), ("git", "commit"), ("git", "tag"), ("git", "push")])
+                run.reset_mock(side_effect=True)
                 publish.publish(None)
             self.assertIn('version = "0.1.2"', manifest.read_text())
             self.assertIn('name = "level-editor"\nversion = "0.1.2"', lock.read_text())

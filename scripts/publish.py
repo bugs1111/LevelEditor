@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Version Level Editor and trigger its release workflow with a Git tag."""
+"""Check a Level Editor release locally or publish it with a Git tag."""
 import argparse
 from pathlib import Path
 import re
@@ -44,6 +44,17 @@ def run(*command):
     subprocess.run(command, cwd=ROOT, check=True)
 
 
+def check_release():
+    print("Checking the release build with the latest stable Rust toolchain", flush=True)
+    run("rustup", "toolchain", "install", "stable", "--profile", "minimal", "--component", "rustfmt,clippy", "--no-self-update")
+    run("rustc", "+stable", "-vV")
+    run("cargo", "+stable", "fmt", "--all", "--", "--check")
+    run("cargo", "+stable", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings")
+    run("cargo", "+stable", "test", "--workspace", "--locked", "--no-fail-fast")
+    run("cargo", "+stable", "test", "--example", "native_smoke", "capture_tests", "--locked")
+    run("cargo", "+stable", "build", "--release", "--bin", "level-editor", "--locked")
+
+
 def github_repository(url):
     match = re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([\w.-]+/[\w.-]+?)(?:\.git)?/?", url)
     if not match:
@@ -56,6 +67,7 @@ def publish(requested):
         parse_version(requested)
     if capture("git", "status", "--porcelain"):
         raise ValueError("Commit the changes intended for release before running just pub")
+    head = capture("git", "rev-parse", "HEAD")
 
     manifest = ROOT / "Cargo.toml"
     lock = ROOT / "Cargo.lock"
@@ -87,6 +99,10 @@ def publish(requested):
     except subprocess.CalledProcessError as error:
         raise ValueError("Integrate origin/main before publishing") from error
 
+    check_release()
+    if capture("git", "rev-parse", "HEAD") != head or capture("git", "status", "--porcelain"):
+        raise ValueError("The checkout changed during release checks. Review the changes and retry.")
+
     print(f"Publishing {tag} to {repo}", flush=True)
     if version != source:
         start, end = manifest_match.span(1)
@@ -104,12 +120,18 @@ def publish(requested):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("version", nargs="?", help="stable version (default: next patch)")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--check", action="store_true", help="run the local release checks only")
+    action.add_argument("version", nargs="?", help="stable version (default: next patch)")
     args = parser.parse_args()
     try:
-        publish(args.version)
+        if args.check:
+            check_release()
+        else:
+            publish(args.version)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
-        parser.exit(1, f"Publish: {error}\n")
+        operation = "Check" if args.check else "Publish"
+        parser.exit(1, f"{operation}: {error}\n")
 
 
 if __name__ == "__main__":

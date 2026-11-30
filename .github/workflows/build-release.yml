@@ -26,6 +26,8 @@ jobs:
           - runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
     runs-on: ${{ matrix.runner }}
+    env:
+      RUSTUP_TOOLCHAIN: stable
     defaults:
       run:
         shell: bash
@@ -39,19 +41,8 @@ jobs:
       - name: Linux native dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev
-      - name: Rust toolchain
-        run: |
-          rustup update stable --no-self-update
-          rustup default stable
-          rustup component add rustfmt clippy
-          rustc -vV
       - name: Check, test and build
-        run: |
-          cargo fmt --all -- --check
-          cargo clippy --workspace --all-targets --locked -- -D warnings
-          cargo test --workspace --locked --no-fail-fast
-          cargo test --example native_smoke capture_tests --locked
-          cargo build --release --bin level-editor --locked
+        run: python scripts/publish.py --check
       - name: macOS application
         if: runner.os == 'macOS'
         run: scripts/package-macos

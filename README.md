@@ -190,7 +190,9 @@ scripts/cargo run --release --example native_smoke -- examples/topdown/Typical_T
 
 公开 Releases 可直接检查更新。如果发布源需要身份验证，可在 `Check for updates` 窗口输入会话令牌，或由启动环境提供 `GH_TOKEN` / `GITHUB_TOKEN`。令牌需要仓库 Contents 读取权限，仅用于当前会话。
 
-先提交要发布的改动并合入最新的 `origin/main`，确认已配置下文的 macOS 公证凭据，再运行 `just pub`。它取源码版本和最新稳定 Release 中较高的版本，将补丁号加一。也可以通过 `just pub 0.2.0` 指定稳定版本。命令更新 `Cargo.toml` 和 `Cargo.lock`，将发布提交和标签一起推送到 `main`。
+发布前可随时运行 `just check`，包括工作区有未提交改动时。它通过 rustup 同步最新的 stable 工具链，在本机依次检查格式、运行 Clippy（警告即失败）、运行工作区测试和 `native_smoke` 示例测试，再编译 Release 版编辑器。GitHub 四平台构建共用这套检查。
+
+先提交要发布的改动并合入最新的 `origin/main`，确认已配置下文的 macOS 公证凭据，再运行 `just pub`。发布命令会自动运行同一套检查，全部通过后才修改版本、创建发布提交并推送标签。默认版本取源码版本和最新稳定 Release 中较高的版本，将补丁号加一。也可以通过 `just pub 0.2.0` 指定稳定版本。
 
 标签 `v<版本>` 触发 `Build and release` 工作流。两个 macOS 架构的应用会用 Developer ID 签名、提交 Apple 公证并附上票据。工作流解压最终 ZIP，验证签名和公证后才上传构建产物。四个平台全部通过后，GitHub Releases 发布 `level-editor-v<版本>-<构建目标>.zip` 和自动更新清单 `level-editor-updates.json`。macOS 本地可用 `scripts/package-macos` 生成临时签名的应用，用 `python3 scripts/package-release.py --target aarch64-apple-darwin` 生成对应 ZIP。
 

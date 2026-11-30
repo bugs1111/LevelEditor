@@ -32,7 +32,11 @@ demo-godot *args:
 build *args:
     exec python3 scripts/build.py "$@"
 
-# 发布当前提交到 main，默认递增补丁版本，可指定稳定版版本号
+# 在本机运行与发布构建相同的 Rust 检查，可用于未提交的改动
+check:
+    exec python3 scripts/publish.py --check
+
+# 先检查再发布到 main，默认递增补丁版本，可指定稳定版版本号
 [positional-arguments]
 pub *args:
     exec python3 scripts/publish.py "$@"
