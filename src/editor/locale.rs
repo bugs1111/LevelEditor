@@ -26,6 +26,19 @@ impl Language {
         text
     }
 
+    pub(super) fn tutorial_description_path(self, project: &serde_json::Value) -> &'static str {
+        const CHINESE_DESCRIPTION: &str = "/levelEditor/tutorialTranslations/zh-CN";
+        if self == Self::SimplifiedChinese
+            && project
+                .pointer(CHINESE_DESCRIPTION)
+                .is_some_and(serde_json::Value::is_string)
+        {
+            CHINESE_DESCRIPTION
+        } else {
+            "/tutorialDesc"
+        }
+    }
+
     pub(super) fn format(self, text: &str, values: &[(&str, &str)]) -> String {
         format_translated(self.translate(text), values)
     }

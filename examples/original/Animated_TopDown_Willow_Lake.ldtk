@@ -38,7 +38,7 @@
 	"backupLimit": 10,
 	"backupRelPath": null,
 	"levelNamePattern": "Level_%idx",
-	"tutorialDesc": "Willow Lake · 柳湾湖\nTerrain：用 Grass 画草地、Highland 画高地。Lake_Water：用 Water 画湖。「显示 → 预览图块动画」播放水流。\nPaint grass and highlands on Terrain, water on Lake_Water. Enable Preview tile animations to see the water move.",
+	"tutorialDesc": "Willow Lake\nOn Terrain, paint grass with Grass and raised ground with Highland. On Lake_Water, paint the lake with Water.\nUnder Visuals, turn on Preview tile animations to see the water flow.",
 	"customCommands": [],
 	"flags": [],
 	"defs": {
@@ -16928,6 +16928,9 @@
 	"worlds": [],
 	"dummyWorldIid": "9b40253a-b6f8-41a9-bcc2-df3d688b4b1a",
 	"levelEditor": {
+		"tutorialTranslations": {
+			"zh-CN": "柳湾湖\n在 Terrain 层用 Grass 画草地、Highland 画高地。在 Lake_Water 层用 Water 画湖。\n在「显示」中开启「预览图块动画」，就能看到水流。"
+		},
 		"version": 1,
 		"tileAnimations": [
 			{

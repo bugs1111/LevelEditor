@@ -11,11 +11,6 @@ fn changelog_entries() -> &'static [ChangelogEntry] {
     ENTRIES.get_or_init(|| parse_changelog(include_str!("../../assets/CHANGELOG.md")))
 }
 
-pub(super) fn latest_changelog_heading() -> (&'static str, &'static str) {
-    let latest = &changelog_entries()[0];
-    (latest.version, latest.title)
-}
-
 fn parse_changelog(source: &'static str) -> Vec<ChangelogEntry> {
     source
         .trim_start_matches("# ")

@@ -1,6 +1,7 @@
 use super::*;
 
 const HELP_DARKER: Color32 = Color32::from_rgb(39, 63, 47);
+const PIXEM_TEAL: Color32 = Color32::from_rgb(30, 104, 98);
 
 fn child(ui: &mut egui::Ui, rect: Rect, id: &str) -> egui::Ui {
     let mut child = ui.new_child(
@@ -101,11 +102,14 @@ fn left_button(
 ) -> egui::Response {
     let label = locale::tr(ui, label);
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label)
+    });
     let fill = if response.hovered() {
         if color == theme::MEDIUM {
             theme::LIGHT
         } else {
-            Color32::from_rgb(52, 143, 213)
+            color.gamma_multiply(1.25)
         }
     } else {
         color
@@ -559,6 +563,7 @@ impl EditorApp {
             theme::LIGHT,
         );
         self.home_support_dialog(ctx);
+        self.home_team_dialog(ctx);
         self.home_backup_delete_dialog(ctx);
         self.recent_directory_color_dialog(ctx);
         if let Some(action) = action {
@@ -730,7 +735,7 @@ impl EditorApp {
                                             rect.right_bottom() - egui::vec2(2., 4.),
                                         );
                                         let galley = ui.painter().layout(
-                                            name.replace('_', " "),
+                                            locale::tr(ui, &name.replace('_', " ")).to_owned(),
                                             FontId::proportional(11.333),
                                             if seen {
                                                 theme::TEXT.gamma_multiply(0.6)
@@ -1038,38 +1043,18 @@ impl EditorApp {
             ui.ctx()
                 .data_mut(|data| data.insert_temp(egui::Id::new("home-support-open"), true));
         }
-        let (version, title) = help::latest_changelog_heading();
-        let description = if title.is_empty() {
-            locale::tr(ui, "Release notes").to_owned()
-        } else {
-            format!("\"{title}\"")
-        };
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 96.), Sense::click());
-        ui.painter().rect_filled(rect, 0., theme::LIGHT);
-        ui.painter().text(
-            rect.min + egui::vec2(8., 17.),
-            egui::Align2::LEFT_TOP,
-            locale::format(ui, "Update {version}", &[("version", version)]),
-            FontId::proportional(14.667),
-            theme::TEXT,
+        let team = left_button(
+            ui,
+            width,
+            40.,
+            egui::include_image!("../../assets/icons/community.svg"),
+            "Pixem Team",
+            PIXEM_TEAL,
         );
-        egui::Image::new(egui::include_image!("../../assets/icons/update.svg"))
-            .tint(theme::ACCENT)
-            .paint_at(
-                ui,
-                Rect::from_min_size(rect.min + egui::vec2(8., 43.), Vec2::splat(32.)),
-            );
-        ui.painter().text(
-            rect.min + egui::vec2(48., 48.),
-            egui::Align2::LEFT_TOP,
-            description,
-            FontId::proportional(18.667),
-            theme::ACCENT,
-        );
-        panels::source_controls::decorate(ui, &response);
-        if response.clicked() {
+        panels::source_controls::decorate(ui, &team);
+        if team.clicked() {
             ui.ctx()
-                .data_mut(|data| data.insert_temp(egui::Id::new("release-notes-open"), true));
+                .data_mut(|data| data.insert_temp(egui::Id::new("home-team-open"), true));
         }
         for (label, url, icon) in [
             (
@@ -1110,6 +1095,64 @@ impl EditorApp {
             {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(url));
             }
+        }
+    }
+
+    fn home_team_dialog(&mut self, ctx: &egui::Context) {
+        let id = egui::Id::new("home-team-open");
+        if !ctx.data(|data| data.get_temp::<bool>(id).unwrap_or(false)) {
+            return;
+        }
+        let response = egui::Modal::new(id)
+            .frame(project_dialogs::dialog_frame(16).fill(theme::DARK))
+            .backdrop_color(Color32::from_rgba_unmultiplied(84, 93, 115, 204))
+            .show(ctx, |ui| {
+                ui.set_width((ctx.content_rect().width() - 56.).clamp(1., 480.));
+                egui::ScrollArea::vertical()
+                    .max_height((ctx.content_rect().height() - 56.).max(1.))
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 14.;
+                        let size = egui::vec2(ui.available_width(), 112.);
+                        let (header, _) = ui.allocate_exact_size(size, Sense::hover());
+                        if let Some(texture) = self.assets.builtin(
+                            ctx, "home-pixem", include_bytes!("../../assets/img/pixem_games.png"),
+                        ) {
+                            paint_contained(
+                                ui.painter(), &texture,
+                                header.shrink2(egui::vec2(32., 8.)), egui::Align2::CENTER_CENTER,
+                            );
+                        }
+                        let close_rect = Rect::from_min_size(
+                            header.right_top() - egui::vec2(24., 0.), Vec2::splat(24.),
+                        );
+                        let icon = egui::Image::new(egui::include_image!("../../assets/icons/close.png"))
+                            .fit_to_exact_size(Vec2::splat(16.));
+                        let close = ui.place(close_rect, egui::Button::image(icon));
+                        if close.on_hover_text(locale::tr(ui, "Close")).clicked() {
+                            ui.close();
+                        }
+                        for paragraph in [
+                            "We rebuilt LDtk in Rust and added support for English and Simplified Chinese. Through MCP, an AI assistant can read and edit your level data.",
+                            "Our tile animation templates show how a few frames can bring a map to life. Start with a rippling lake, a flowing waterfall, or a pool of bubbling lava.",
+                        ] {
+                            ui.add(egui::Label::new(locale::tr(ui, paragraph)).wrap());
+                        }
+                        ui.horizontal(|ui| {
+                            let width = (ui.available_width() - ui.spacing().item_spacing.x) * 0.5;
+                            for (label, url) in [
+                                ("GitHub repository", "https://github.com/bugs1111/leveleditor"),
+                                ("Pixem website", "https://pixem.games"),
+                            ] {
+                                if project_dialogs::action_with_width(ui, label, false, width).clicked() {
+                                    ctx.open_url(egui::OpenUrl::new_tab(url));
+                                }
+                            }
+                        });
+                    });
+            });
+        if response.should_close() {
+            ctx.data_mut(|data| data.remove::<bool>(id));
         }
     }
 
@@ -1211,8 +1254,8 @@ mod tests {
             .unwrap_or_else(|| panic!("missing source Home label {needle}"))
     }
 
-    fn click(app: &mut EditorApp, ctx: &egui::Context, point: egui::Pos2) {
-        for pressed in [true, false] {
+    fn click(app: &mut EditorApp, ctx: &egui::Context, point: egui::Pos2) -> egui::FullOutput {
+        let mut frame = |pressed| {
             home_frame(
                 app,
                 ctx,
@@ -1225,8 +1268,10 @@ mod tests {
                         modifiers: Default::default(),
                     },
                 ],
-            );
-        }
+            )
+        };
+        frame(true);
+        frame(false)
     }
 
     #[test]
@@ -1358,7 +1403,12 @@ mod tests {
                 .iter()
                 .all(|rect| rect.top() > 810. && rect.height() <= 40.)
         );
-        text_rect(&output, "Update 1.5.4");
+        let team = text_rect(&output, "Pixem Team");
+        let discord = text_rect(&output, "Discord");
+        assert!(support.bottom() < team.top() && team.bottom() < discord.top());
+        assert!(!output.shapes.iter().any(
+            |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Update 1.5.4")
+        ));
         assert!(examples.top() > 280. && examples.top() < 345.);
         assert!(support.left() > examples.right() + 400.);
         text_rect(&output, "Example projects to discover LDtk");
@@ -1730,6 +1780,67 @@ mod tests {
             close.width() <= 27. && close.height() <= 27.,
             "source icon button must not inherit general button padding: {close:?}"
         );
+    }
+
+    #[test]
+    fn team_entrance_opens_localized_dialog_and_both_project_links() {
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        let mut app = EditorApp::empty();
+        for (language, entrance, github, website) in [
+            (
+                locale::Language::English,
+                "Pixem Team",
+                "GitHub repository",
+                "Pixem website",
+            ),
+            (
+                locale::Language::SimplifiedChinese,
+                "Pixem 团队",
+                "GitHub 仓库",
+                "Pixem 官网",
+            ),
+        ] {
+            locale::set(&ctx, language);
+            let output = home_frame(&mut app, &ctx, vec![]);
+            let opened = click(&mut app, &ctx, text_rect(&output, entrance).center());
+            assert!(
+                !opened
+                    .platform_output
+                    .commands
+                    .iter()
+                    .any(|cmd| matches!(cmd, egui::OutputCommand::OpenUrl(_)))
+            );
+            home_frame(&mut app, &ctx, vec![]);
+            let dialog = home_frame(&mut app, &ctx, vec![]);
+            for (label, url) in [
+                (github, "https://github.com/bugs1111/leveleditor"),
+                (website, "https://pixem.games"),
+            ] {
+                let click = click(&mut app, &ctx, text_rect(&dialog, label).center());
+                assert!(click.platform_output.commands.iter().any(|cmd|
+                    matches!(cmd, egui::OutputCommand::OpenUrl(link) if link.url == url && link.new_tab)
+                ));
+            }
+            home_frame(
+                &mut app,
+                &ctx,
+                vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+            let closed = home_frame(&mut app, &ctx, vec![]);
+            assert!(
+                !closed
+                    .shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == github))
+            );
+        }
     }
 
     #[test]

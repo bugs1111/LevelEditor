@@ -520,8 +520,10 @@ impl EditorApp {
             }
         }
         if let Some(project) = &self.project
-            && let Some(desc) = project.json["tutorialDesc"]
-                .as_str()
+            && let Some(desc) = project
+                .json
+                .pointer(locale::language(ctx).tutorial_description_path(&project.json))
+                .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
         {
             egui::Area::new(egui::Id::new("tutorial-description"))
@@ -731,6 +733,46 @@ fn backup_banner_button(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_animation_tutorials_switch_language_without_reopening_the_project() {
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        let mut app = EditorApp::empty();
+        for (file, english, chinese) in [
+            ("Animated_TopDown_Willow_Lake", "Willow Lake", "柳湾湖"),
+            (
+                "Animated_Tiles_Molten_Spring",
+                "Save a copy of the example, then try these four steps.",
+                "先将示例另存为副本，再试这四步。",
+            ),
+        ] {
+            app.project = Some(
+                Project::load(resource_path("examples/original").join(format!("{file}.ldtk")))
+                    .unwrap()
+                    .into(),
+            );
+            for (language, shown, hidden) in [
+                (locale::Language::SimplifiedChinese, chinese, english),
+                (locale::Language::English, english, chinese),
+            ] {
+                locale::set(&ctx, language);
+                let frame = |app: &mut EditorApp| {
+                    ctx.run(Default::default(), |ctx| {
+                        app.canvas_notifications(ctx, ctx.content_rect())
+                    })
+                };
+                frame(&mut app);
+                let output = frame(&mut app);
+                let contains = |line| {
+                    output.shapes.iter().any(
+                        |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == line),
+                    )
+                };
+                assert!(contains(shown) && !contains(hidden), "{file}: {shown}");
+            }
+        }
+    }
 
     #[test]
     fn backup_notice_stays_above_the_tutorial_and_shows_the_local_date() {

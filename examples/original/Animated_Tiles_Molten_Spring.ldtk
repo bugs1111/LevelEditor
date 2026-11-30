@@ -38,7 +38,7 @@
 	"backupLimit": 10,
 	"backupRelPath": null,
 	"levelNamePattern": "Level_%idx",
-	"tutorialDesc": "先将示例另存为副本，再试这四步。\n1. 开关「预览图块动画」。开启时池水同拍、瀑布下流、岩浆冒泡、火苗错开，关闭后静止。\n2. 开着预览，选岩浆笔刷，按 I 点水面，再点岸边空格。新水面应与池塘同步。\n3. 在「图块动画」选 Molten_Spring 的火把 #220。拖动一帧换序，撤销后应还原。\n4. 首帧改为 400 ms，回车并保存。重开副本，确认帧时长和岸边的新水面都已保留。",
+	"tutorialDesc": "Save a copy of the example, then try these four steps.\n1. Turn Preview tile animations on and off. Watch the pool ripple in sync, the waterfall flow, the lava bubble, and the flames flicker at different times.\n2. With the preview on, select the lava brush. Press I, click the water, then paint an empty tile on the bank. Its ripples will match the pool.\n3. In Tile animations, select torch #220 in Molten_Spring. Drag a frame to reorder it, then undo.\n4. Set the first frame to 400 ms, press Enter, and save. Reopen your copy to see the saved timing and the water tile on the bank.",
 	"customCommands": [],
 	"flags": [],
 	"defs": {
@@ -30507,6 +30507,9 @@
 	"worlds": [],
 	"dummyWorldIid": "81308cdc-bb8d-54dc-8ac7-f5d604e5b4b7",
 	"levelEditor": {
+		"tutorialTranslations": {
+			"zh-CN": "先将示例另存为副本，再试这四步。\n1. 开关「预览图块动画」。开启时池水同拍、瀑布下流、岩浆冒泡、火苗错开，关闭后静止。\n2. 开着预览，选岩浆笔刷，按 I 点水面，再点岸边空格。新水面应与池塘同步。\n3. 在「图块动画」选 Molten_Spring 的火把 #220。拖动一帧换序，撤销后应还原。\n4. 首帧改为 400 ms，回车并保存。重开副本，确认帧时长和岸边的新水面都已保留。"
+		},
 		"version": 1,
 		"tileAnimations": [
 			{

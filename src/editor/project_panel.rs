@@ -1188,7 +1188,9 @@ impl EditorApp {
     }
 
     fn source_project_tutorial_description(&mut self, ui: &mut egui::Ui) {
-        let description = text(&self.project.as_ref().unwrap().json, "tutorialDesc", "");
+        let project = &self.project.as_ref().unwrap().json;
+        let path = locale::language(ui.ctx()).tutorial_description_path(project);
+        let description = project.pointer(path).and_then(Value::as_str).unwrap_or("");
         let updated = ui
             .horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.;
@@ -1208,7 +1210,7 @@ impl EditorApp {
                     .show(ui, |ui| {
                         ui_fields::buffered_multiline_sized(
                             ui,
-                            "tutorialDesc",
+                            path,
                             description,
                             egui::vec2(ui.available_width(), 200.),
                         )
@@ -1218,7 +1220,11 @@ impl EditorApp {
             .inner;
         if let Some(description) = updated {
             self.edit("Workspace settings changed", |project| {
-                project.json["tutorialDesc"] = json!(description);
+                if let Some(value) = project.json.pointer_mut(path) {
+                    *value = json!(description);
+                } else {
+                    project.json["tutorialDesc"] = json!(description);
+                }
                 project.refresh_derived_data()
             });
         }
@@ -1853,6 +1859,36 @@ mod tests {
         );
         assert_eq!(app.project.as_ref().unwrap().json, before);
         assert!(!app.status_error);
+    }
+
+    #[test]
+    fn editing_a_translated_tutorial_preserves_the_default_description() {
+        let (mut app, ctx) = editor();
+        let project = &mut app.project.as_mut().unwrap().json;
+        project["tutorialDesc"] = json!("English tutorial");
+        project["levelEditor"]["tutorialTranslations"]["zh-CN"] = json!("中文教程");
+
+        let output = frame(&mut app, &ctx, vec![]);
+        let header = label(&output, "ADVANCED PROJECT SETTINGS").unwrap();
+        click(&mut app, &ctx, header.center());
+        locale::set(&ctx, locale::Language::SimplifiedChinese);
+        let output = frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, label(&output, "中文教程").unwrap().center());
+        frame(&mut app, &ctx, vec![egui::Event::Paste("!".into())]);
+        let caption = label(&output, "教程说明").unwrap();
+        click(&mut app, &ctx, caption.center());
+        frame(&mut app, &ctx, vec![]);
+        let project = &app.project.as_ref().unwrap().json;
+        assert_eq!(project["tutorialDesc"], "English tutorial");
+        assert!(
+            project["levelEditor"]["tutorialTranslations"]["zh-CN"]
+                .as_str()
+                .unwrap()
+                .contains('!')
+        );
+
+        locale::set(&ctx, locale::Language::English);
+        assert!(label(&frame(&mut app, &ctx, vec![]), "English tutorial").is_some());
     }
 
     #[test]
