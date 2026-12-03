@@ -4,6 +4,8 @@ pub(crate) mod animation;
 mod blur;
 #[path = "render_tile_groups.rs"]
 pub(crate) mod tile_groups;
+#[path = "render_world_layers.rs"]
+mod world_layers;
 pub fn configure_gpu(state: Option<&eframe::egui_wgpu::RenderState>) {
     blur::configure(state);
 }
@@ -1251,47 +1253,31 @@ impl Scene<'_> {
                     egui::pos2(right, screen_axis(1, y + tile_size)),
                 ))
             };
-        let sources = [(true, tile_groups[0]), (false, grid_tiles)];
-        let mut visible_groups = Vec::new();
-        let groups = if unshifted
-            && sources
-                .iter()
-                .any(|(_, tiles)| tiles.len() >= tile_groups::MIN_INDEXED_TILES)
-            && let Some(cache) = self.options.tile_groups
-        {
-            for &(auto, tiles) in &sources {
-                if auto && !self.options.render_auto {
-                    continue;
-                }
-                if tiles.len() < tile_groups::MIN_INDEXED_TILES {
-                    visible_groups.push((auto, tiles));
-                    continue;
-                }
-                cache.for_each_visible(
-                    tiles,
-                    |bounds| {
-                        screen_axis(0, bounds.min.x) <= clip.right()
-                            && screen_axis(0, bounds.max.x + tile_size) >= clip.left()
-                            && screen_axis(1, bounds.min.y) <= clip.bottom()
-                            && screen_axis(1, bounds.max.y + tile_size) >= clip.top()
-                    },
-                    |visible| visible_groups.push((auto, visible)),
-                );
-            }
-            visible_groups.as_slice()
-        } else {
-            &sources
-        };
-        for &(auto, group) in groups {
+        for (auto, tiles) in [(true, tile_groups[0]), (false, grid_tiles)] {
             if auto && !self.options.render_auto {
                 continue;
             }
+            let cache = self
+                .options
+                .tile_groups
+                .filter(|_| unshifted || region.is_some());
+            let chunks = tile_groups::visible_chunks(cache, tiles, |bounds| {
+                if let Some(region) = region {
+                    // The edge mask tests unshifted anchors even on layers with a tile pivot.
+                    region.intersects(bounds)
+                } else {
+                    screen_axis(0, bounds.min.x) <= clip.right()
+                        && screen_axis(0, bounds.max.x + tile_size) >= clip.left()
+                        && screen_axis(1, bounds.min.y) <= clip.bottom()
+                        && screen_axis(1, bounds.max.y + tile_size) >= clip.top()
+                }
+            });
             let offsets = (!unshifted).then(|| {
                 std::array::from_fn::<_, 4, _>(|flips| {
                     geometry::LayerTileOffset::new(grid, tile_size, pivot, flips as i64, auto)
                 })
             });
-            for tile in group {
+            for tile in chunks.flatten() {
                 let anchor = tile_anchor(tile);
                 let dst = if let Some(offsets) = &offsets {
                     let Some(dst) = shifted_destination(tile, anchor, offsets) else {

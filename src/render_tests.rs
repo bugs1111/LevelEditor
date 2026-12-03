@@ -1355,6 +1355,59 @@ fn world_simplification_does_not_reveal_tiles_under_transparent_stack_top() {
 }
 
 #[test]
+fn world_and_neighbor_views_skip_distant_tiles_without_changing_stacks_or_edges() {
+    use serde_json::json;
+
+    let mut project = Project::new();
+    project.json["worldLayout"] = json!("Free");
+    project.json["defs"]["tilesets"] = json!([{"uid":3,"tileGridSize":16,"embedAtlas":"LdtkIcons","cachedPixelData":{"averageColors":"f00fff000000"}}]);
+    project.json["defs"]["layers"] = json!([{"uid":1,"tilePivotX":0.5}, {"uid":2}]);
+    let mut layers = vec![];
+    for (uid, kind, field) in [
+        (1, "Tiles", "gridTiles"),
+        (2, "AutoLayer", "autoLayerTiles"),
+    ] {
+        let tile = |x, id| json!({"px":[x, uid * 16], "src":[id * 16,0], "t":id, "f":1});
+        let mut tiles = vec![tile(-1, 0)];
+        tiles.extend((0..4096).map(|i| tile(512 + i % 64 * 16, 0)));
+        // Cross-group stack and anchors either side of the neighbor's half-open edge.
+        tiles.extend([tile(-1, 2), tile(63, 1), tile(64, 0)]);
+        layers.push(json!({"layerDefUid":uid,"__type":kind,"__gridSize":16,"__cWid":128,"__cHei":8,"__tilesetDefUid":3,field:tiles}));
+    }
+    project.json["levels"] = json!([
+        {"worldX":0,"worldY":0,"pxWid":128,"pxHei":128,"layerInstances":[]},
+        {"worldX":128,"worldY":0,"pxWid":2048,"pxHei":128,"layerInstances":layers}
+    ]);
+    let ctx = egui::Context::default();
+    let mut assets = Assets::default();
+    let hidden = HashSet::new();
+    let view = Viewport {
+        center: [128., 64.],
+        zoom: 4.,
+    };
+    for world in [true, false] {
+        let mut options = options(&hidden, project.level_keys()[0]);
+        options.world = world;
+        options.grid = false;
+        options.details = false;
+        let (count, reference) = frame(&ctx, &project, &view, &options, &mut assets);
+        assert!(count > 0);
+        let index = tile_groups::TileGroups::default();
+        options.tile_groups = Some(&index);
+        for warm in [false, true] {
+            TILE_ANCHOR_READS.with(|n| n.set(0));
+            let (actual, output) = frame(&ctx, &project, &view, &options, &mut assets);
+            assert_eq!(actual, count);
+            assert_eq!(output.shapes, reference.shapes);
+            let reads = TILE_ANCHOR_READS.with(|n| n.get());
+            if warm {
+                assert!(reads < 1024, "world={world}: read {reads} tile anchors");
+            }
+        }
+    }
+}
+
+#[test]
 fn world_view_excludes_entity_layers_even_when_enabled() {
     let mut project = Project::new();
     project.json["defs"]["layers"] = serde_json::json!([

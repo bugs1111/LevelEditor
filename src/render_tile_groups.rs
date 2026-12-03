@@ -3,7 +3,7 @@ use eframe::egui::{Pos2, Rect};
 use ldtk_core::Project;
 use serde_json::Value;
 use std::{
-    cell::RefCell,
+    cell::{RefCell, RefMut},
     collections::HashMap,
     ops::{Deref, DerefMut},
 };
@@ -15,30 +15,47 @@ const GROUP_SIZE: usize = 128;
 #[derive(Default)]
 pub(crate) struct TileGroups(RefCell<HashMap<usize, Vec<Rect>>>);
 
-impl TileGroups {
-    pub(super) fn for_each_visible<'a>(
-        &self,
-        tiles: &'a [Value],
-        visible: impl Fn(Rect) -> bool,
-        mut draw: impl FnMut(&'a [Value]),
-    ) {
-        let mut groups = self.0.borrow_mut();
-        let bounds = groups.entry(tiles.as_ptr() as usize).or_insert_with(|| {
-            tiles
-                .chunks(GROUP_SIZE)
-                .map(|group| {
-                    group.iter().fold(Rect::NOTHING, |bounds, tile| {
-                        bounds.union(Rect::from_pos(Pos2::from(pair(tile_anchor(tile), [0.; 2]))))
-                    })
+/// Each bound encloses the anchors, not the tile images. The caller tests it in its
+/// own coordinate space; the yielded slices keep the original stacking order.
+/// Without a usable index, pass the whole slice through without testing bounds.
+pub(super) fn visible_chunks<'a>(
+    cache: Option<&'a TileGroups>,
+    tiles: &'a [Value],
+    visible: impl Fn(Rect) -> bool + 'a,
+) -> impl DoubleEndedIterator<Item = &'a [Value]> + 'a {
+    let bounds = cache
+        .filter(|_| tiles.len() >= MIN_INDEXED_TILES)
+        .map(|cache| {
+            RefMut::map(cache.0.borrow_mut(), |groups| {
+                groups.entry(tiles.as_ptr() as usize).or_insert_with(|| {
+                    tiles
+                        .chunks(GROUP_SIZE)
+                        .map(|group| {
+                            group.iter().fold(Rect::NOTHING, |bounds, tile| {
+                                bounds.union(Rect::from_pos(Pos2::from(pair(
+                                    tile_anchor(tile),
+                                    [0.; 2],
+                                ))))
+                            })
+                        })
+                        .collect()
                 })
-                .collect()
+            })
         });
-        for (group, &bounds) in tiles.chunks(GROUP_SIZE).zip(bounds.iter()) {
-            if visible(bounds) {
-                draw(group);
-            }
-        }
-    }
+    let chunk_size = if bounds.is_some() {
+        GROUP_SIZE
+    } else {
+        tiles.len().max(1)
+    };
+    tiles
+        .chunks(chunk_size)
+        .enumerate()
+        .filter_map(move |(i, chunk)| {
+            bounds
+                .as_ref()
+                .is_none_or(|b| visible(b[i]))
+                .then_some(chunk)
+        })
 }
 
 /// Keep the index with the live editor document, outside saved files and undo snapshots.

@@ -28,6 +28,8 @@ def scenarios():
     return {
         "zoom": {"VIEW": [1856, 864, 0.45, False], "ACTIONS": zoom},
         "drag": {"VIEW": [1856, 864, 0.45, False], "ACTIONS": drag},
+        "seam-pan": {"VIEW": [3712, 864, 2, False], "ACTIONS": drag},
+        "world-pan": {"VIEW": [2240, 1696, 0.75, True], "ACTIONS": drag},
         "paint": {"VIEW": [512, 512, 1, False], "KEY": "F4", "STROKE": paint},
     }
 
@@ -65,7 +67,8 @@ def run(binary, project, output, scenario, controls, vsync):
         assert begin["view"]["zoom"] != end["view"]["zoom"], (begin, end)
     else:
         assert begin["view"]["center"] != end["view"]["center"], (begin, end)
-    assert begin["level"] == end["level"] == "Level_0" and not end["world"], (begin, end)
+    assert begin["level"] == end["level"] == "Level_0", (begin, end)
+    assert begin["world"] == end["world"] == controls["VIEW"][3], (begin, end)
     assert not any(state("Surface acquire errors (all frames):").values()), log[-1000:]
     rendered, elapsed, fps = re.search(r"Input rendering: (\d+) frames in ([\d.]+)s; ([\d.]+) FPS", log).groups()
     assert int(rendered) == (len(controls["STROKE"]) + 1 if scenario == "paint" else len(controls["ACTIONS"])), log[-1000:]
