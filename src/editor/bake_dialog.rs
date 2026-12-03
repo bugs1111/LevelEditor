@@ -147,9 +147,9 @@ impl EditorApp {
                 match state {
                     LayerBake::Choice { uid, intgrid } => {
                         ui.add_space(14.);
-                        ui.label(RichText::new(locale::tr(ui, "'Baking' an auto-layer will flatten it to create a new regular 'Tiles layer'. The copy will contain all the tiles generated from the auto-layer rules.")).size(14.5).color(Color32::WHITE));
+                        ui.label(RichText::new(locale::tr(ui, "'Baking' an auto-layer will flatten it to create a new regular 'Tiles layer'. The copy will contain all the tiles generated from the auto-layer rules.")).font(theme::TextRole::DialogBody.font()).color(Color32::WHITE));
                         ui.add_space(12.);
-                        ui.label(RichText::new(locale::tr(ui, "What would you like to do with the original layer after baking it?")).size(14.5).color(Color32::WHITE));
+                        ui.label(RichText::new(locale::tr(ui, "What would you like to do with the original layer after baking it?")).font(theme::TextRole::DialogBody.font()).color(Color32::WHITE));
                         ui.add_space(12.);
                         let mut mode = None;
                         if button(ui, "Bake, then delete original layer", width, false) {
@@ -168,7 +168,7 @@ impl EditorApp {
                         (mode.map(|mode| (*uid, mode)), cancel)
                     }
                     LayerBake::Message(text) => {
-                        ui.label(RichText::new(text).size(15.).color(Color32::WHITE));
+                        ui.label(RichText::new(text).font(theme::TextRole::DialogBody.font()).color(Color32::WHITE));
                         ui.add_space(12.);
                         (None, button(ui, "OK", width, false))
                     }

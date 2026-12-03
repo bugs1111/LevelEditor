@@ -503,7 +503,7 @@ impl EditorApp {
                                 ).clicked();
                                 ui.vertical(|ui| {
                                     ui.set_width(text_width);
-                                    ui.label(RichText::new(locale::tr(ui, label)).size(14.5).strong().color(theme::ACCENT));
+                                    ui.label(RichText::new(locale::tr(ui, label)).font(theme::TextRole::NoticeTitle.font()).color(theme::ACCENT));
                                     ui.label(RichText::new(locale::tr(ui, "This change cannot be undone, so this is your last chance. Please make sure you really wanted to do that :)"))
                                         .size(12.).italics().color(Color32::from_white_alpha(179)));
                                 });

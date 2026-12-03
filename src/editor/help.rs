@@ -339,19 +339,19 @@ impl EditorApp {
             && !egui::Popup::is_any_open(ui.ctx())
         {
             let address = url.strip_prefix("https://").unwrap_or(url);
-            chrome::source_tooltip_popup(
-                &response,
-                Some(egui::emath::RectAlign::RIGHT_START),
-                egui::Margin::symmetric(18, 12),
-            )
-            .show(|ui| {
-                ui.label(
-                    RichText::new(address)
-                        .monospace()
-                        .size(9.33)
-                        .color(theme::HELP_TEXT),
-                );
-            });
+            chrome::source_tooltip_popup(&response, Some(egui::emath::RectAlign::RIGHT_START))
+                .show(|ui| {
+                    ui.set_max_width(chrome::tooltip_text_width(ui.ctx(), 0.));
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(address)
+                                .monospace()
+                                .size(theme::TextRole::TooltipBody.font().size)
+                                .color(theme::HELP_TEXT),
+                        )
+                        .wrap(),
+                    );
+                });
         }
         if response.clicked() || response.middle_clicked() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
@@ -364,24 +364,7 @@ impl EditorApp {
             .frame(panels::source_controls::context_menu_frame(ui.style()))
             .show(|ui| {
                 let label = locale::tr(ui, "Copy URL").to_uppercase();
-                let font = FontId::proportional(13.33);
-                let galley = ui
-                    .painter()
-                    .layout_no_wrap(label, font, Color32::PLACEHOLDER);
-                let size = egui::vec2(galley.size().x + 40., 31.);
-                let (rect, item) = ui.allocate_exact_size(size, Sense::click());
-                let color = if item.hovered() {
-                    ui.painter().rect_filled(rect, 0., theme::ACCENT);
-                    Color32::BLACK
-                } else {
-                    theme::ACCENT
-                };
-                item.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, galley.text())
-                });
-                ui.painter()
-                    .galley(rect.center() - galley.size() * 0.5, galley, color);
-                if item.clicked() {
+                if panels::source_controls::context_menu_item(ui, &label).clicked() {
                     ui.ctx().copy_text(url.to_owned());
                     self.report_canvas_notice(notifications::CanvasNotice::LinkCopied);
                     ui.close();
@@ -400,7 +383,7 @@ impl EditorApp {
         let docs_width = if unavailable { 179. } else { 265.5 };
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 16.;
-            ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
+            ui.vertical(|ui| {
                 ui.set_width(docs_width);
                 ui.add_space(2.);
                 panels::source_controls::form_heading_line(ui, "Online documentation");
@@ -877,6 +860,9 @@ mod tests {
             data.insert_temp(egui::Id::new("help-video-thumbnails-unavailable"), true);
         });
         let unavailable = draw(800., vec![]);
+        assert!(unavailable.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Text(t) if t.galley.text() == "ONLINE DOCUMENTATION"
+                && !t.galley.job.justify)));
         assert!((heading_x(&unavailable, "VIDEO GUIDES") - 215.).abs() < 1.);
         assert!((heading_x(&unavailable, "EDITING COMMANDS") - 456.).abs() < 1.);
         draw(

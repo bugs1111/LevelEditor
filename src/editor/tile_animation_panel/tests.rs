@@ -354,6 +354,24 @@ fn label_center(out: &egui::FullOutput, label: &str) -> Pos2 {
 }
 
 #[test]
+fn frame_sequence_title_stays_in_place_when_picking_a_base() {
+    for lang in [
+        locale::Language::English,
+        locale::Language::SimplifiedChinese,
+    ] {
+        let mut f = PanelTest::new();
+        locale::configure(&f.ctx, lang);
+        let title = locale::tr_ctx(&f.ctx, "Frame sequence");
+        let empty = label_center(&f.draw(vec![]), title);
+        f.select_base();
+        f.click(f.tile(0, 0));
+        assert_eq!(label_center(&f.draw(vec![]), title), empty, "{lang:?}");
+        f.click(egui::pos2(60., 125.));
+        assert_eq!(label_center(&f.draw(vec![]), title), empty, "{lang:?}");
+    }
+}
+
+#[test]
 fn playing_tiling_and_changing_atlas_are_temporary() {
     let mut f = PanelTest::new();
     let second = f
@@ -527,6 +545,91 @@ fn list_handle_reorders_by_base_and_menu_edits_the_clicked_definition() {
     assert_eq!(read(&f), reversed);
     assert!(f.app.history.undo(f.app.project.as_mut().unwrap()));
     assert_eq!(read(&f), reordered);
+}
+
+#[test]
+fn hovering_a_frame_uses_the_localized_theme_tooltip() {
+    for (lang, label) in [
+        (locale::Language::English, "Frame 1 · Tile #0"),
+        (locale::Language::SimplifiedChinese, "第 1 帧 · 图块 #0"),
+    ] {
+        let mut f = PanelTest::new();
+        locale::configure(&f.ctx, lang);
+        f.ctx.style_mut(|s| {
+            s.interaction.tooltip_delay = 0.;
+            s.animation_time = 0.;
+        });
+        f.app
+            .project
+            .as_mut()
+            .unwrap()
+            .set_tile_animation(&TileAnimation {
+                tileset_uid: f.uid,
+                base_tile_id: 0,
+                start_mode: StartMode::Sync,
+                frames: vec![AnimationFrame {
+                    tile_id: 0,
+                    duration_ms: 100,
+                }],
+            })
+            .unwrap();
+        f.draw(vec![]);
+        let pos = f.thumbs()[0].center();
+        f.draw(vec![Event::PointerMoved(pos)]);
+        for _ in 0..4 {
+            f.draw(vec![]);
+        }
+        let out = f.draw(vec![]);
+        assert!(
+            out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t)
+            if t.galley.text() == label && t.galley.job.sections[0].format.color == theme::HELP_TEXT
+            && t.galley.job.sections[0].format.font_id == theme::TextRole::TooltipBody.font())),
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn narrow_animation_list_keeps_the_entire_tile_id_visible() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("examples/original/Animated_Tiles_Molten_Spring.ldtk");
+    let project = Project::load(path).unwrap();
+    let ids = project
+        .tile_animations()
+        .animations
+        .iter()
+        .map(|a| format!("#{}", a.base_tile_id))
+        .collect::<Vec<_>>();
+    let ctx = egui::Context::default();
+    theme::configure(&ctx);
+    let mut app = EditorApp::empty();
+    app.set_project(project);
+    let mut draw = || {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800., 600.))),
+                ..Default::default()
+            },
+            |ctx| {
+                app.source_panel(ctx, Panel::TileAnimations);
+            },
+        )
+    };
+    draw();
+    let out = draw();
+    assert!(!ids.is_empty());
+    for id in ids {
+        assert!(
+            out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t)
+            if t.galley.text().ends_with(&id)
+                && t.pos.x < 200. && t.pos.x + t.galley.rect.right() <= s.clip_rect.right() + 1.)),
+            "{id}"
+        );
+    }
 }
 
 #[test]

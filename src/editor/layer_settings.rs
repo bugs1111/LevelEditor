@@ -28,7 +28,11 @@ fn layer_row(ui: &mut egui::Ui, label: &str, body: impl FnOnce(&mut egui::Ui)) {
 }
 
 fn unit(ui: &mut egui::Ui, label: &str) {
-    ui.label(RichText::new(locale::tr(ui, label)).color(Color32::from_white_alpha(128)));
+    ui.label(
+        RichText::new(locale::tr(ui, label))
+            .font(theme::TextRole::FormValue.font())
+            .color(Color32::from_white_alpha(128)),
+    );
 }
 
 pub(super) fn layer_type_icon(kind: &str) -> egui::ImageSource<'static> {
@@ -311,7 +315,10 @@ impl EditorApp {
                     150.,
                     |ui| {
                         ui.add_space(8.);
-                        ui.label(RichText::new(locale::tr(ui, "Type")).size(12.667));
+                        ui.label(
+                            RichText::new(locale::tr(ui, "Type"))
+                                .font(theme::TextRole::PropertyLabel.font()),
+                        );
                     },
                     |ui| {
                         let muted = Color32::from_white_alpha(128);
@@ -751,14 +758,13 @@ impl EditorApp {
             let old = def["biomeFieldUid"].as_i64();
             let mut selected = old;
             let response = ui.add_enabled_ui(!biome_fields.is_empty(), |ui| {
+                let title = biome_fields
+                    .iter()
+                    .find(|(id, _)| Some(*id) == old)
+                    .map_or_else(|| locale::tr(ui, "No biome enum"), |(_, label)| label);
                 source_controls::form_combo(("auto-layer-biome", uid))
                     .width(ui.available_width())
-                    .selected_text(
-                        biome_fields
-                            .iter()
-                            .find(|(id, _)| Some(*id) == old)
-                            .map_or_else(|| locale::tr(ui, "No biome enum"), |(_, label)| label),
-                    )
+                    .selected_text(RichText::new(title).font(theme::TextRole::FormValue.font()))
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut selected, None, locale::tr(ui, "No biome enum"));
                         for (id, label) in &biome_fields {
@@ -898,8 +904,9 @@ fn auto_layer_blockers(
                             egui::Layout::left_to_right(egui::Align::Center),
                             |ui| {
                                 ui.set_min_width(215.);
-                                ui.add(
-                                    egui::Label::new(text(layer, "identifier", "Layer")).truncate(),
+                                source_controls::truncated_label(
+                                    ui,
+                                    text(layer, "identifier", "Layer"),
                                 )
                             },
                         );

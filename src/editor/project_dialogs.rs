@@ -113,7 +113,7 @@ impl EditorApp {
                 ui.visuals_mut().override_text_color = Some(Color32::WHITE);
                 ui.style_mut()
                     .text_styles
-                    .insert(egui::TextStyle::Body, FontId::proportional(14.667));
+                    .insert(egui::TextStyle::Body, theme::TextRole::DialogBody.font());
                 ui.label(locale::tr(ui, "WARNING: restoring this backup will REPLACE the original project file with this version."));
                 ui.label(locale::tr(ui, "Are you sure?"));
                 ui.horizontal(|ui| {
@@ -154,6 +154,7 @@ pub(super) fn dialog_frame(padding: i8) -> egui::Frame {
         })
 }
 
+pub(super) const DIALOG_SIDE_PADDING: i8 = 20;
 // Logical points, including the frame. Keep a small gutter on compact windows.
 const MIN_DIALOG_SIZE: Vec2 = egui::vec2(400., 144.);
 
@@ -171,7 +172,12 @@ pub(super) fn confirmation_prompt(ui: &mut egui::Ui, message: &str) -> f32 {
         |ui| {
             ui.set_min_height(prompt_height);
             ui.add(
-                egui::Label::new(RichText::new(message).size(14.667).color(Color32::WHITE)).wrap(),
+                egui::Label::new(
+                    RichText::new(message)
+                        .font(theme::TextRole::DialogBody.font())
+                        .color(Color32::WHITE),
+                )
+                .wrap(),
             );
         },
     );
@@ -200,9 +206,12 @@ pub(super) fn show_dialog<R>(
             ui.spacing_mut().item_spacing.y = 0.;
             dialog_title(ui, title, width, theme::LIGHT);
             egui::Frame::new()
-                .inner_margin(16)
+                .inner_margin(egui::Margin::symmetric(DIALOG_SIDE_PADDING, 16))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(6., 10.);
+                    ui.style_mut()
+                        .text_styles
+                        .insert(egui::TextStyle::Body, theme::TextRole::DialogBody.font());
                     ui.spacing_mut().scroll = panels::source_controls::scroll_style();
                     contents(ui)
                 })
@@ -264,12 +273,13 @@ pub(super) fn dialog_title(ui: &mut egui::Ui, title: &str, width: f32, fill: Col
         theme::TextRole::DialogTitle.font(),
         Color32::WHITE,
     );
-    job.wrap.max_width = (width - 40.).max(0.);
+    let inset = f32::from(DIALOG_SIDE_PADDING);
+    job.wrap.max_width = (width - 2. * inset).max(0.);
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     let galley = ui.painter().layout_job(job);
     let position = Align2::LEFT_CENTER
-        .anchor_size(header.left_center() + egui::vec2(20., 0.), galley.size())
+        .anchor_size(header.left_center() + egui::vec2(inset, 0.), galley.size())
         .min;
     ui.painter().galley(position, galley, Color32::WHITE);
 }
@@ -278,7 +288,7 @@ fn save_warning(ui: &mut egui::Ui, width: f32, message: String) {
     let painter = ui.painter();
     let galley = painter.layout(
         message,
-        FontId::proportional(14.667),
+        theme::TextRole::DialogBody.font(),
         Color32::PLACEHOLDER,
         width - 18.,
     );
@@ -442,8 +452,8 @@ impl EditorApp {
                 let width = (ctx.content_rect().width() - 56.).clamp(140., 360.);
                 ui.set_width(width);
                 ui.spacing_mut().item_spacing = egui::vec2(0., 2.);
-                let normal = FontId::proportional(14.667);
-                let bold = FontId::new(14.667, egui::FontFamily::Name("body-bold".into()));
+                let normal = theme::TextRole::DialogBody.font();
+                let bold = theme::TextRole::StrongBody.font();
                 let mut warning = egui::text::LayoutJob::default();
                 warning.append(
                     locale::tr(ui, "WARNING:"),
@@ -553,8 +563,11 @@ impl EditorApp {
                     .show(ui, |ui| {
                         let width = width - 40.;
                         ui.set_width(width);
-                        let body =
-                            |text: &str| RichText::new(text).size(14.667).color(Color32::WHITE);
+                        let body = |text: &str| {
+                            RichText::new(text)
+                                .font(theme::TextRole::DialogBody.font())
+                                .color(Color32::WHITE)
+                        };
                         save_warning(ui, width, message);
                         ui.add_space(13.);
                         ui.label(body(locale::tr(ui, detail)));
@@ -702,19 +715,20 @@ impl EditorApp {
             .frame(dialog_frame(0))
             .backdrop_color(Color32::from_black_alpha(140))
             .show(ctx, |ui| {
-                ui.set_width(400.);
+                let width = (ctx.content_rect().width() - 16.).clamp(1., 400.);
+                ui.set_width(width);
                 ui.spacing_mut().item_spacing = egui::vec2(0., 0.);
-                dialog_title(ui, "ENABLE BACKUPS", 400., theme::LIGHT);
+                dialog_title(ui, "ENABLE BACKUPS", width, theme::LIGHT);
                 egui::Frame::new().inner_margin(20).show(ui, |ui| {
-                    ui.set_width(360.);
+                    let width = ui.available_width();
                     ui.label(RichText::new(locale::tr(ui, "As your project is growing bigger, it is STRONGLY advised to enable BACKUPS, to secure your work."))
-                        .size(14.667).color(Color32::WHITE));
+                        .font(theme::TextRole::DialogBody.font()).color(Color32::WHITE));
                     ui.add_space(16.);
-                    if button(ui, "Enable backups when saving", egui::vec2(360., 67.333), false, 17.333).clicked() {
+                    if button(ui, "Enable backups when saving", egui::vec2(width, 67.333), false, 17.333).clicked() {
                         enable = Some(true);
                     }
                     ui.add_space(2.);
-                    if button(ui, "No, and I understand the risk.", egui::vec2(360., 35.), true, 14.667).clicked() {
+                    if button(ui, "No, and I understand the risk.", egui::vec2(width, 35.), true, 14.667).clicked() {
                         enable = Some(false);
                     }
                 });
@@ -851,6 +865,7 @@ mod tests {
                         title,
                         620.,
                         |ui| {
+                            ui.label("Details");
                             ui.horizontal_wrapped(|ui| {
                                 action(ui, "Close app", true);
                                 action(ui, "Keep window", false);
@@ -871,6 +886,7 @@ mod tests {
             })
             .unwrap();
         assert!(value.galley.elided && screen.contains_rect(value.visual_bounding_rect()));
+        assert!((value.pos.x - label(&output, "Details").left()).abs() <= 1.);
         for action in ["Close app", "Keep window"] {
             assert!(screen.contains_rect(label(&output, action)));
         }
@@ -911,6 +927,40 @@ mod tests {
         for text in ["已添加", "已移除", "Close", "Save"] {
             label(&sync, text);
         }
+        let mut compact = || {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(640., 540.),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| app.enum_sync_dialog(ctx),
+            )
+        };
+        compact();
+        let compact = compact();
+        let frame_for = |fill, stroke| {
+            compact
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(r) if r.fill == fill && r.stroke.color == stroke => {
+                        Some(r.rect)
+                    }
+                    _ => None,
+                })
+                .expect("dialog content frame")
+        };
+        let warning = frame_for(Color32::from_rgb(85, 3, 1), Color32::RED);
+        let changes = frame_for(theme::DARK, theme::LIGHT);
+        assert!(
+            (warning.left() - changes.left()).abs() <= 1.
+                && (warning.right() - changes.right()).abs() <= 1.
+        );
+        frame(&mut app, &ctx, vec![]);
+        let sync = frame(&mut app, &ctx, vec![]);
         click(&mut app, &ctx, label(&sync, "请选择操作").center());
         let choices = frame(&mut app, &ctx, vec![]);
         label(&choices, "从项目中移除 Action.Close");
@@ -2051,6 +2101,27 @@ mod tests {
             let output = frame(&mut app, &ctx, vec![]);
             assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text()=="ENABLE BACKUPS")));
         }
+    }
+
+    #[test]
+    fn backup_suggestion_keeps_both_choices_inside_a_narrow_window() {
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        let mut app = EditorApp::empty();
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320., 480.));
+        for _ in 0..3 {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| app.show_backup_suggestion(ctx),
+            );
+        }
+        let rect = egui::AreaState::load(&ctx, egui::Id::new("suggest-backups"))
+            .unwrap()
+            .rect();
+        assert!(screen.shrink(7.).contains_rect(rect), "{rect:?}");
     }
 
     #[test]

@@ -62,13 +62,16 @@ fn palette_group(
         ui,
         Rect::from_center_size(rect.left_center() + egui::vec2(12., 0.), Vec2::splat(15.)),
     );
-    ui.painter().text(
-        rect.left_center() + egui::vec2(24., 0.),
+    if panels::source_controls::single_line_text(
+        ui,
+        rect.with_min_x(rect.left() + 24.),
         Align2::LEFT_CENTER,
         title,
         FontId::new(12., egui::FontFamily::Name("panel-title".into())),
         color,
-    );
+    ) {
+        response.clone().detail_tooltip(title);
+    }
     if response.clicked() {
         open = !open;
     }
@@ -118,6 +121,32 @@ fn palette_item(
     } else {
         color.lerp_to_gamma(Color32::WHITE, 0.3)
     }
+}
+
+fn palette_caption(ui: &egui::Ui, rect: Rect, list: bool, name: &str, color: Color32) -> bool {
+    let (area, align, style) = if list {
+        (
+            rect.with_min_x(rect.left() + 58.)
+                .with_max_x(rect.right() - 4.),
+            Align2::LEFT_CENTER,
+            egui::TextStyle::Body,
+        )
+    } else {
+        (
+            rect.with_min_y(rect.top() + rect.width())
+                .shrink2(egui::vec2(2., 0.)),
+            Align2::CENTER_CENTER,
+            egui::TextStyle::Small,
+        )
+    };
+    panels::source_controls::single_line_text(
+        ui,
+        area,
+        align,
+        name,
+        style.resolve(ui.style()),
+        color,
+    )
 }
 
 #[derive(Clone)]
@@ -628,32 +657,10 @@ impl EditorApp {
                                                         &mut self.assets,
                                                     );
                                                 }
-                                                if let Some(name) = value["identifier"].as_str() {
-                                                    ui.painter().text(
-                                                        if columns == 1 {
-                                                            egui::pos2(
-                                                                rect.left() + 58.,
-                                                                rect.center().y,
-                                                            )
-                                                        } else {
-                                                            egui::pos2(
-                                                                rect.center().x,
-                                                                rect.bottom() - 9.,
-                                                            )
-                                                        },
-                                                        if columns == 1 {
-                                                            Align2::LEFT_CENTER
-                                                        } else {
-                                                            Align2::CENTER_CENTER
-                                                        },
-                                                        name,
-                                                        FontId::proportional(if columns == 1 {
-                                                            15.
-                                                        } else {
-                                                            10.
-                                                        }),
-                                                        text_color,
-                                                    );
+                                                if let Some(name) = value["identifier"].as_str()
+                                                    && palette_caption(ui, rect, columns == 1, name, text_color)
+                                                {
+                                                    response.clone().detail_tooltip(name);
                                                 }
                                                 if response.clicked() {
                                                     self.int_value = id;
@@ -799,41 +806,17 @@ impl EditorApp {
                                                     def,
                                                     &mut self.assets,
                                                 );
-                                                ui.painter().text(
-                                                    if columns == 1 {
-                                                        egui::pos2(
-                                                            rect.left() + 62.,
-                                                            rect.center().y,
-                                                        )
-                                                    } else {
-                                                        egui::pos2(
-                                                            rect.center().x,
-                                                            rect.bottom() - 10.,
-                                                        )
-                                                    },
-                                                    if columns == 1 {
-                                                        Align2::LEFT_CENTER
-                                                    } else {
-                                                        Align2::CENTER_CENTER
-                                                    },
-                                                    text(
-                                                        def,
-                                                        "identifier",
-                                                        locale::tr(ui, "Entity"),
-                                                    ),
-                                                    FontId::proportional(if columns == 1 {
-                                                        16.
-                                                    } else {
-                                                        11.
-                                                    }),
-                                                    text_color,
-                                                );
+                                                let name = text(def, "identifier", locale::tr(ui, "Entity"));
+                                                let elided = palette_caption(ui, rect, columns == 1, name, text_color);
                                                 if response.clicked() {
                                                     self.entity_uid = Some(uid);
                                                 }
-                                                response
-                                                    .clone()
-                                                    .detail_tooltip(text(def, "doc", ""));
+                                                let doc = text(def, "doc", "");
+                                                if elided && !doc.is_empty() {
+                                                    response.clone().detail_tooltip(format!("{name}\n{doc}"));
+                                                } else {
+                                                    response.clone().detail_tooltip(if elided { name } else { doc });
+                                                }
                                                 egui::Popup::context_menu(&response)
                                                     .frame(panels::source_controls::context_menu_frame(ui.style()))
                                                     .show(|ui| {
@@ -2302,6 +2285,68 @@ pub(super) fn paint_entity_definition_icon(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn entity_and_intgrid_palettes_fit_long_names_in_list_and_grid_views() {
+        let name = "Volcanic_Shoreline_Autotile_岸边";
+        for language in [
+            locale::Language::English,
+            locale::Language::SimplifiedChinese,
+        ] {
+            let ctx = egui::Context::default();
+            locale::configure(&ctx, language);
+            for (kind, key) in [("Entities", "Entity"), ("IntGrid", "IntGrid")] {
+                let mut project = Project::new();
+                let layer = project.add_layer("Palette", kind, 16).unwrap();
+                let iid = text(&project.json, "iid", "").to_owned();
+                if kind == "Entities" {
+                    project.add_entity_def("TestEntity", 16, 16).unwrap();
+                    project.json["defs"]["entities"][0]["identifier"] = json!(name);
+                } else {
+                    project.json["defs"]["layers"][0]["intGridValues"] = json!([
+                        {"value":1, "identifier":name, "color":"#22AA77", "tile":null, "groupUid":0}
+                    ]);
+                }
+                let mut app = EditorApp::empty();
+                app.set_project(project);
+                for (columns, style) in [(1, egui::TextStyle::Body), (4, egui::TextStyle::Small)] {
+                    app.settings.value["uiStates"] = json!([
+                        {"id":format!("{iid}_{key}PaletteColumns_{layer}"), "val":columns}
+                    ]);
+                    let out = ctx.run(
+                        egui::RawInput {
+                            screen_rect: Some(Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(240., 360.),
+                            )),
+                            ..Default::default()
+                        },
+                        |ctx| {
+                            egui::CentralPanel::default()
+                                .show(ctx, |ui| app.library_palette(ctx, ui));
+                        },
+                    );
+                    let (clip, text) = out
+                        .shapes
+                        .iter()
+                        .find_map(|shape| match &shape.shape {
+                            egui::Shape::Text(t) if t.galley.text() == name => {
+                                Some((shape.clip_rect, t))
+                            }
+                            _ => None,
+                        })
+                        .unwrap();
+                    assert!(text.galley.elided, "{language:?} {kind} {columns} columns");
+                    assert!(text.galley.size().x <= clip.width() + 1.);
+                    assert_eq!(
+                        text.galley.job.sections[0].format.font_id,
+                        style.resolve(&ctx.style())
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn local_picker_starts_at_three_and_wheel_space_pan_preserve_canvas_brush() {
         let ctx = egui::Context::default();

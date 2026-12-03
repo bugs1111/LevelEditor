@@ -136,7 +136,7 @@ impl EditorApp {
             "Update tileset",
             420.,
             |ui| {
-                ui.strong(source);
+                ui.label(RichText::new(source).font(theme::TextRole::StrongBody.font()));
                 ui.label(locale::tr(ui, message));
                 ui.horizontal(|ui| {
                     (

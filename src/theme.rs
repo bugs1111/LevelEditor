@@ -14,6 +14,7 @@ pub const TEXT: Color32 = Color32::from_rgb(0xc1, 0xcf, 0xeb);
 pub const ACCENT: Color32 = Color32::from_rgb(0xff, 0xcc, 0x00);
 pub const HELP_TEXT: Color32 = Color32::from_rgb(121, 221, 138);
 pub const HELP_FILL: Color32 = Color32::from_rgb(60, 97, 72);
+pub const TOOLTIP_PADDING: egui::Margin = egui::Margin::symmetric(18, 12);
 pub const TOOLTIP_TEXT_WIDTH: f32 = 250.;
 
 /// Background and accent for each kind of toast.
@@ -35,7 +36,9 @@ pub(crate) mod notice {
 
 /// Text drawn by editor controls that have a more specific role than egui's Body or Heading.
 pub(crate) enum TextRole {
+    PanelHeader,
     DialogTitle,
+    DialogBody,
     SectionTitle,
     StrongBody,
     OptionTitle,
@@ -51,13 +54,16 @@ pub(crate) enum TextRole {
 impl TextRole {
     pub(crate) fn font(self) -> FontId {
         let (size, family) = match self {
+            Self::PanelHeader => (20., "panel-header"),
             Self::DialogTitle => (20., "panel-title"),
             Self::SectionTitle => (17.333, "panel-title"),
             Self::StrongBody => (15., "body-bold"),
             Self::OptionTitle => (13., "body-bold"),
             Self::PropertyLabel => return FontId::proportional(12.667),
             Self::FormValue => return FontId::proportional(13.333),
-            Self::TooltipBody | Self::NoticeBody => return FontId::proportional(14.667),
+            Self::DialogBody | Self::TooltipBody | Self::NoticeBody => {
+                return FontId::proportional(14.667);
+            }
             Self::TooltipHeading => (17.6, "heading"),
             Self::NoticeTitle => (14.667, "body-bold"),
             Self::QuickNotice => (40., "panel-title"),

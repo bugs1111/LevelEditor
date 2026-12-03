@@ -3,6 +3,47 @@ use super::*;
 use crate::app::chrome::ActionTooltip as _;
 use crate::theme::HELP_TEXT;
 
+/// Paint a single cell caption and return whether it needed an ellipsis.
+pub(in crate::app) fn single_line_text(
+    ui: &egui::Ui,
+    rect: Rect,
+    align: Align2,
+    text: &str,
+    font: FontId,
+    color: Color32,
+) -> bool {
+    let label = egui::WidgetText::from(RichText::new(text).font(font).color(color));
+    let galley = label.into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        rect.width().max(0.),
+        egui::TextStyle::Body,
+    );
+    let elided = galley.elided;
+    let pos = align.align_size_within_rect(galley.size(), rect).min;
+    ui.painter_at(rect).galley(pos, galley, color);
+    elided
+}
+
+/// Reveal the original project text only when the visible label is shortened.
+pub(in crate::app) fn truncated_label(
+    ui: &mut egui::Ui,
+    text: impl Into<egui::WidgetText>,
+) -> egui::Response {
+    let galley = text.into().into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        ui.available_width(),
+        egui::TextStyle::Body,
+    );
+    let response = ui.add(egui::Label::new(galley.clone()).show_tooltip_when_elided(false));
+    if galley.elided {
+        response.detail_tooltip(galley.text())
+    } else {
+        response
+    }
+}
+
 pub(in crate::app) fn css_ease_remaining(progress: f32) -> f32 {
     // Chromium's default CSS ease is cubic-bezier(0.25, 0.1, 0.25, 1).
     let (mut low, mut high) = (0., 1.);
@@ -598,23 +639,6 @@ pub(in crate::app) fn form_row<R>(
     )
 }
 
-pub(in crate::app) fn form_row_left_aligned<R>(
-    ui: &mut egui::Ui,
-    label: &str,
-    key: &str,
-    label_width: f32,
-    body: impl FnOnce(&mut egui::Ui) -> R,
-) -> R {
-    form_row_inner(
-        ui,
-        label,
-        key,
-        egui::vec2(label_width, 30.),
-        FormLabel::LeftAligned,
-        body,
-    )
-}
-
 pub(in crate::app) fn form_row_left_wrapped<R>(
     ui: &mut egui::Ui,
     label: &str,
@@ -659,14 +683,14 @@ pub(in crate::app) fn form_grid_row<R>(
     size: Vec2,
     body: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
-    form_row_inner(ui, label, key, size, FormLabel::TopAligned, body)
+    form_row_inner(ui, label, key, size, FormLabel::Grid, body)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FormLabel {
     SingleLine,
     Wrapped,
-    TopAligned,
+    Grid,
     LeftAligned,
     LeftWrapped,
 }
@@ -680,15 +704,15 @@ fn form_row_inner<R>(
     body: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
     let row = |ui: &mut egui::Ui| {
-        ui.spacing_mut().item_spacing.x = 8.;
+        ui.spacing_mut().item_spacing.x = FORM_COLUMN_GAP;
         if layout == FormLabel::Wrapped {
             ui.spacing_mut().interact_size.y = label_size.y;
         }
-        let highlighted = property_label_layout(ui, label, key, label_size, layout);
+        let (highlighted, height) = property_label_layout(ui, label, key, label_size, layout);
         let background = highlighted.then(|| ui.painter().add(egui::Shape::Noop));
         let width = ui.available_width();
         let value = ui.allocate_ui_with_layout(
-            egui::vec2(width, label_size.y),
+            egui::vec2(width, height),
             egui::Layout::left_to_right(egui::Align::Center),
             body,
         );
@@ -710,7 +734,7 @@ fn form_row_inner<R>(
         }
         value.inner
     };
-    if layout == FormLabel::TopAligned {
+    if layout == FormLabel::Grid {
         ui.horizontal_top(row)
     } else {
         ui.horizontal(row)
@@ -737,6 +761,7 @@ fn help_text(key: &str, label: &str) -> Option<&'static str> {
         .or_else(|| HELP[key].as_str())
         .or_else(|| HELP[label].as_str())
 }
+pub(in crate::app) const FORM_COLUMN_GAP: f32 = 8.;
 pub(in crate::app) const PROPERTY_LABEL_WIDTH: f32 = 124.;
 pub(in crate::app) fn property_label(ui: &mut egui::Ui, label: &str, key: &str) {
     property_label_with_width(ui, label, key, PROPERTY_LABEL_WIDTH);
@@ -795,12 +820,12 @@ fn property_label_layout(
     key: &str,
     label_size: Vec2,
     layout: FormLabel,
-) -> bool {
+) -> (bool, f32) {
     let wrap = matches!(
         layout,
-        FormLabel::Wrapped | FormLabel::TopAligned | FormLabel::LeftWrapped
+        FormLabel::Wrapped | FormLabel::Grid | FormLabel::LeftWrapped
     );
-    let top_aligned = layout == FormLabel::TopAligned;
+    let grid = layout == FormLabel::Grid;
     let left_aligned = matches!(layout, FormLabel::LeftAligned | FormLabel::LeftWrapped);
     let (info, reserve) = property_label_help(label, key);
     let width = ui.available_width().min(label_size.x);
@@ -837,7 +862,7 @@ fn property_label_layout(
         }
     }
     lines.push(line);
-    let galley = if top_aligned || layout == FormLabel::Wrapped {
+    let galley = if grid || layout == FormLabel::Wrapped {
         let (text, max_width) = if displayed != label {
             (displayed.to_owned(), text_width)
         } else {
@@ -845,7 +870,7 @@ fn property_label_layout(
         };
         let mut job = egui::text::LayoutJob::simple(text, font, color, max_width);
         job.halign = egui::Align::RIGHT;
-        if top_aligned {
+        if grid {
             job.sections[0].format.line_height = Some(15.);
         }
         ui.painter().layout_job(job)
@@ -858,7 +883,7 @@ fn property_label_layout(
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(
             width,
-            (galley.size().y + if top_aligned { 4. } else { 0. }).max(label_size.y),
+            (galley.size().y + if grid { 4. } else { 0. }).max(label_size.y),
         ),
         Sense::hover(),
     );
@@ -867,8 +892,6 @@ fn property_label_layout(
         rect.left_center() - egui::vec2(0., galley.size().y * 0.5)
     } else if left_aligned {
         rect.left_top() + egui::vec2(0., 1.)
-    } else if top_aligned {
-        egui::pos2(right, rect.top() + 4.)
     } else {
         egui::pos2(
             right - galley.rect.right(),
@@ -877,14 +900,7 @@ fn property_label_layout(
     };
     let highlighted = if let Some(help) = info {
         let badge = Rect::from_center_size(
-            egui::pos2(
-                rect.right() - 12.,
-                if top_aligned {
-                    rect.top() + 12.
-                } else {
-                    rect.center().y
-                },
-            ),
+            egui::pos2(rect.right() - 12., rect.center().y),
             egui::vec2(24., 16.),
         );
         let mut child = ui.new_child(
@@ -907,7 +923,7 @@ fn property_label_layout(
     } else {
         painter.galley(position, galley, color);
     }
-    highlighted
+    (highlighted, rect.height())
 }
 
 pub(in crate::app) fn help_tooltip(
@@ -919,15 +935,9 @@ pub(in crate::app) fn help_tooltip(
         chrome::source_tooltip_popup(
             &response,
             below.then_some(egui::emath::RectAlign::BOTTOM_START),
-            egui::Margin {
-                left: 10,
-                right: 30,
-                top: 10,
-                bottom: 10,
-            },
         )
         .show(|ui| {
-            ui.set_max_width(theme::TOOLTIP_TEXT_WIDTH);
+            ui.set_max_width(chrome::tooltip_text_width(ui.ctx(), 0.));
             ui.spacing_mut().item_spacing.y = 0.;
             let text = locale::tr(ui, help).replace("\\n", "\n");
             for (row, paragraph) in text.lines().enumerate() {
@@ -951,7 +961,7 @@ pub(in crate::app) fn help_tooltip(
                         },
                     );
                 }
-                ui.label(job);
+                ui.add(egui::Label::new(job).wrap());
             }
         });
     }
@@ -1072,6 +1082,9 @@ pub(super) const FORM_OPTION_HIGHLIGHT: Color32 = Color32::from_rgb(30, 144, 255
 pub(in crate::app) fn form_combo(salt: impl std::hash::Hash) -> egui::ComboBox {
     egui::ComboBox::from_id_salt(salt).popup_style(egui::style::StyleModifier::new(|style| {
         style.spacing.menu_margin = egui::Margin::ZERO;
+        style
+            .text_styles
+            .insert(egui::TextStyle::Button, theme::TextRole::FormValue.font());
         let visuals = &mut style.visuals;
         visuals.window_fill = theme::LIGHT;
         visuals.window_stroke = Stroke::new(1_f32, Color32::from_gray(118));
@@ -1923,6 +1936,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn single_line_captions_respect_the_cell_and_parent_clip() {
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        let name = "长名称 Mixed atlas identifier";
+        let cell = Rect::from_min_size(egui::pos2(20., 20.), egui::vec2(54., 30.));
+        let visible = cell.with_max_x(cell.right() - 4.);
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.set_clip_rect(visible);
+                assert!(single_line_text(
+                    ui,
+                    cell,
+                    Align2::CENTER_CENTER,
+                    name,
+                    theme::TextRole::FormValue.font(),
+                    theme::TEXT
+                ));
+            });
+        });
+        let (shape, text) = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(text) if text.galley.text() == name => Some((s, text)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(shape.clip_rect, visible);
+        assert_eq!(text.galley.rows.len(), 1);
+        assert!(text.galley.size().x <= cell.width());
+        assert!((text.pos + text.galley.size() * 0.5).distance(cell.center()) < 1.);
+    }
+
+    #[test]
     fn wrapped_form_labels_center_on_the_control_at_different_widths() {
         let ctx = egui::Context::default();
         theme::configure(&ctx);
@@ -2048,6 +2095,53 @@ mod tests {
                 .iter()
                 .any(|shape| contains_tooltip_background(&shape.shape))
         );
+    }
+
+    #[test]
+    fn elided_label_reveals_its_literal_name_in_a_wrapped_tooltip() {
+        let long_name = "**Willow** Lake ".repeat(12);
+        for (name, needs_tip) in [("Tree", false), (long_name.as_str(), true)] {
+            let ctx = egui::Context::default();
+            theme::configure(&ctx);
+            ctx.style_mut(|style| {
+                style.interaction.tooltip_delay = 0.;
+                style.animation_time = 0.;
+            });
+            let mut output = egui::FullOutput::default();
+            for frame in 0..5 {
+                output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(240., 400.),
+                        )),
+                        events: vec![egui::Event::PointerMoved(egui::pos2(18., 17.))],
+                        time: Some(f64::from(frame) * 0.25),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            ui.set_width(70.);
+                            truncated_label(ui, name);
+                        });
+                    },
+                );
+            }
+            let tip = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text)
+                    if text.galley.text() == name
+                        && text.galley.job.sections[0].format.color == theme::HELP_TEXT =>
+                {
+                    Some(text)
+                }
+                _ => None,
+            });
+            assert_eq!(tip.is_some(), needs_tip);
+            if let Some(tip) = tip {
+                assert!(tip.galley.rows.len() > 1);
+                assert!(tip.pos.x >= 0. && tip.pos.x + tip.galley.rect.right() <= 240.);
+            }
+        }
     }
 
     #[test]

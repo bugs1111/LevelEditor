@@ -306,21 +306,12 @@ fn offset_input(
 
 fn offset_label(ui: &mut egui::Ui, text: &str, width: f32, align: egui::Align) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 33.), Sense::hover());
-    let (position, alignment) = if align == egui::Align::Max {
-        (
-            rect.right_center() - egui::vec2(0., 4.),
-            Align2::RIGHT_CENTER,
-        )
+    let (alignment, font) = if align == egui::Align::Max {
+        (Align2::RIGHT_CENTER, theme::TextRole::PropertyLabel.font())
     } else {
-        (rect.center(), Align2::CENTER_CENTER)
+        (Align2::CENTER_CENTER, theme::TextRole::FormValue.font())
     };
-    ui.painter().with_clip_rect(rect).text(
-        position,
-        alignment,
-        locale::tr(ui, text),
-        FontId::proportional(13.333),
-        theme::TEXT,
-    );
+    source_controls::single_line_text(ui, rect, alignment, locale::tr(ui, text), font, theme::TEXT);
 }
 
 fn offset_icon(
@@ -415,7 +406,7 @@ fn modulo_field(
             ui.spacing_mut().item_spacing.y = 0.;
             ui.label(
                 RichText::new(locale::tr(ui, label))
-                    .size(14.667)
+                    .font(theme::TextRole::PropertyLabel.font())
                     .color(Color32::WHITE),
             );
             if current == 1 {
@@ -919,7 +910,7 @@ impl EditorApp {
             .show(ui, |ui| {
                 ui.set_min_width(width - 32.);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(locale::tr(ui, "\"Out-of-bounds\" policy")).size(12.).color(rule_guidance::MUTED));
+                    ui.label(RichText::new(locale::tr(ui, "\"Out-of-bounds\" policy")).font(theme::TextRole::PropertyLabel.font()).color(rule_guidance::MUTED));
                     let mut outside = draft.data["outOfBoundsValue"].as_i64();
                     let before = outside;
                     const DEFAULT: &str = "This rule should not apply when reading cells outside of layer bounds (default)";
@@ -943,7 +934,7 @@ impl EditorApp {
                             let menu = source_controls::form_combo("rule-outside")
                                 .width(width)
                                 .truncate()
-                                .selected_text(RichText::new(label(before)).size(13.333))
+                                .selected_text(RichText::new(label(before)).font(theme::TextRole::FormValue.font()))
                                 .show_ui(ui, |ui| {
                                     if before.is_some_and(|value| value < 0) {
                                         ui.selectable_value(&mut outside, before, label(before));

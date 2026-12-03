@@ -98,7 +98,7 @@ fn background_position_controls(
                 source_controls::form_combo("bgPos")
                     .width(width)
                     .truncate()
-                    .selected_text(RichText::new(label).size(12.))
+                    .selected_text(RichText::new(label).font(theme::TextRole::FormValue.font()))
                     .show_ui(ui, |ui| {
                         for (value, label) in BACKGROUND_POSITIONS {
                             ui.selectable_value(&mut mode, value.into(), locale::tr(ui, label));
@@ -706,7 +706,7 @@ impl EditorApp {
                             i16::MAX.into(),
                             &mut patch,
                         );
-                        ui.label("px");
+                        ui.label(RichText::new("px").font(theme::TextRole::FormValue.font()));
                     });
                 }
                 property_row(ui, "Default \"new level\" size", WORLD_LABEL_WIDTH, |ui| {
@@ -727,7 +727,7 @@ impl EditorApp {
                         9999,
                         &mut patch,
                     );
-                    ui.label("px");
+                    ui.label(RichText::new("px").font(theme::TextRole::FormValue.font()));
                 });
                 let mut bounds = ui.min_rect();
                 bounds.max.y += 2.;
@@ -901,13 +901,13 @@ impl EditorApp {
                         i16::MAX.into(),
                         &mut patch,
                     );
-                    ui.label("px");
+                    ui.label(RichText::new("px").font(theme::TextRole::FormValue.font()));
                 });
                 property_row(ui, "Size", LEVEL_LABEL_WIDTH, |ui| {
                     int_input(ui, "pxWid", &level["pxWid"], default_grid, 4096, &mut patch);
                     dimension_separator(ui, "x");
                     int_input(ui, "pxHei", &level["pxHei"], default_grid, 4096, &mut patch);
-                    ui.label("px");
+                    ui.label(RichText::new("px").font(theme::TextRole::FormValue.font()));
                 });
                 source_controls::form_grid_row(
                     ui,
@@ -1390,7 +1390,7 @@ mod tests {
     }
 
     #[test]
-    fn world_and_level_forms_top_align_wrapped_labels_and_controls() {
+    fn world_and_level_forms_center_wrapped_labels_on_the_first_input() {
         let (mut app, ctx) = editor();
         theme::use_reference_layout_fonts(&ctx);
         ctx.style_mut(|style| style.spacing.item_spacing.y = 0.);
@@ -1423,7 +1423,13 @@ mod tests {
             for rows in caption.galley.rows.windows(2) {
                 assert_eq!(rows[1].pos.y - rows[0].pos.y, 15.);
             }
-            assert!((4. ..=8.).contains(&(text(input).pos.y - caption.pos.y)));
+            let center = |t: &egui::epaint::TextShape| t.pos.y + t.galley.rect.center().y;
+            assert!(
+                (center(caption) - center(text(input))).abs() <= 2.,
+                "{input}: caption {}, input {}",
+                center(caption),
+                center(text(input))
+            );
         }
         let collapsed = click(&mut app, &ctx, Panel::World, "WORLD SETTINGS: \"World\"");
         let world = label(&collapsed, "WORLD SETTINGS: \"World\"");

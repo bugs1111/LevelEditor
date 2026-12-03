@@ -1,5 +1,4 @@
 use super::*;
-use crate::app::chrome::ActionTooltip as _;
 
 impl EditorApp {
     pub(super) fn source_entity_form(&mut self, ui: &mut egui::Ui, height: f32) {
@@ -92,8 +91,8 @@ impl EditorApp {
         let mut tag_change = None;
         let mut editor_atlas_choice = None;
         let mut ui_atlas_choice = None;
-        let settings_next = section(ui, "ENTITY SETTINGS", settings_open, |ui| {
-            ui.spacing_mut().item_spacing.y = 12.;
+        let settings = |ui: &mut egui::Ui| {
+            ui.spacing_mut().item_spacing.y = 10.;
             row(ui, "Misc options", |ui| {
                 for (key, label) in [
                     ("exportToToc", "Add to JSON Table-of-content"),
@@ -110,7 +109,11 @@ impl EditorApp {
                 if ui
                     .add_sized(
                         [ui.available_width(), 32.],
-                        egui::TextEdit::multiline(&mut doc).desired_rows(1),
+                        egui::TextEdit::multiline(&mut doc)
+                            .desired_rows(1)
+                            .font(theme::TextRole::FormValue.font())
+                            .margin(egui::Margin::symmetric(source_controls::FORM_TEXT_INSET, 2))
+                            .vertical_align(egui::Align::Center),
                     )
                     .changed()
                 {
@@ -126,7 +129,7 @@ impl EditorApp {
                     &def["tags"],
                 );
             });
-            row_width(ui, "Size", 136., |ui| {
+            row(ui, "Size", |ui| {
                 use source_controls::{NumberStyle, number_input_sized};
                 ui.spacing_mut().item_spacing.x = 3.;
                 for (key, separator) in [("width", ""), ("height", "x")] {
@@ -203,7 +206,7 @@ impl EditorApp {
                     }
                 }
             });
-            row_width(ui, "", 136., |ui| {
+            row(ui, "", |ui| {
                 ui.weak(locale::tr(ui, "Resizable:"));
                 for (axis, label, dimension, min, max) in [
                     ("resizableX", "Width", "width", "minWidth", "maxWidth"),
@@ -235,7 +238,7 @@ impl EditorApp {
                     patch["keepAspectRatio"] = json!(locked);
                 }
             });
-            row_width(ui, "Editor visual", 136., |ui| {
+            row(ui, "Editor visual", |ui| {
                 const SHAPES: [&str; 3] = ["Rectangle", "Ellipse", "Cross"];
                 let mut rgb = enum_color(&def);
                 if source_colors::color_editor_sized(ui, &mut rgb, None, egui::vec2(62., 30.))
@@ -359,7 +362,7 @@ impl EditorApp {
                 } else {
                     [2; 4]
                 };
-                row_width(ui, "", 136., |ui| {
+                row(ui, "", |ui| {
                     let help = ui.add(
                         egui::Image::new(egui::include_image!("../../assets/icons/help.svg"))
                             .fit_to_exact_size(Vec2::splat(32.))
@@ -404,7 +407,7 @@ impl EditorApp {
                     patch["nineSliceBorders"] = next;
                 }
             }
-            row_width(ui, "", 136., |ui| {
+            row(ui, "", |ui| {
                 let is_tile = patch["renderMode"]
                     .as_str()
                     .unwrap_or_else(|| text(&def, "renderMode", "Rectangle"))
@@ -443,13 +446,17 @@ impl EditorApp {
                             .clamp(0., 100.);
                         patch[key] = json!((percent + 0.5).floor() / 100.);
                     }
-                    ui.weak("%");
+                    ui.label(
+                        RichText::new("%")
+                            .font(theme::TextRole::FormValue.font())
+                            .weak(),
+                    );
                 }
                 if source_checkbox(ui, &mut hollow, "Hollow").changed() {
                     patch["hollow"] = json!(hollow);
                 }
             });
-            row_width(ui, "Alt UI icon", 136., |ui| {
+            row(ui, "Alt UI icon", |ui| {
                 let tile = &def["uiTileRect"];
                 let atlas = tile["tilesetUid"].as_i64();
                 let tilesets = self.project.as_ref().unwrap().json["defs"]["tilesets"]
@@ -480,7 +487,7 @@ impl EditorApp {
                     });
                 }
             });
-            row_width(ui, "Pivot point", 136., |ui| {
+            row(ui, "Pivot point", |ui| {
                 use source_controls::{NumberStyle, number_input_sized};
                 let pivot = ["pivotX", "pivotY"].map(|key| def[key].as_f64().unwrap_or(0.));
                 let advanced = pivot.iter().any(|ratio| ![0., 0.5, 1.].contains(ratio))
@@ -567,7 +574,7 @@ impl EditorApp {
                         }
                     });
             });
-            row_width(ui, "Max count", 136., |ui| {
+            row(ui, "Max count", |ui| {
                 ui.spacing_mut().item_spacing.x = 0.;
                 let mut count = def["maxCount"].as_i64().unwrap_or(0);
                 let display = if count == 0 {
@@ -635,9 +642,13 @@ impl EditorApp {
                 );
                 ui.add_space(4.);
                 let end = locale::tr(ui, "when max is reached.");
-                ui.add(egui::Label::new(RichText::new(end).weak()).truncate())
-                    .action_tooltip(end);
+                source_controls::truncated_label(ui, RichText::new(end).weak());
             });
+        };
+        let settings_next = section(ui, "ENTITY SETTINGS", settings_open, |ui| {
+            egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(8, 4))
+                .show(ui, settings);
         });
         if settings_next != settings_open {
             self.settings

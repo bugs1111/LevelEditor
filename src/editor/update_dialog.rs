@@ -15,6 +15,13 @@ struct Dialog {
 fn id() -> egui::Id {
     egui::Id::new("native-rust-updater")
 }
+pub(super) fn banner_rect(ctx: &egui::Context) -> Option<Rect> {
+    let layer = egui::LayerId::new(egui::Order::Foreground, id().with("banner"));
+    ctx.memory(|m| {
+        m.area_rect(layer.id)
+            .filter(|_| m.areas().is_visible(&layer))
+    })
+}
 fn state(ctx: &egui::Context) -> Arc<Mutex<Dialog>> {
     ctx.data_mut(|data| {
         if let Some(state) = data.get_temp::<Arc<Mutex<Dialog>>>(id()) {
@@ -85,7 +92,9 @@ fn update_button(ui: &mut egui::Ui, button: egui::Button<'_>, primary: bool) -> 
 }
 
 fn action_button(ui: &mut egui::Ui, label: &str, primary: bool) -> egui::Response {
-    let label = RichText::new(locale::tr(ui, label)).color(Color32::WHITE);
+    let label = RichText::new(locale::tr(ui, label))
+        .font(theme::TextRole::FormValue.font())
+        .color(Color32::WHITE);
     update_button(ui, egui::Button::new(label), primary)
 }
 
@@ -239,7 +248,7 @@ impl EditorApp {
                             .fit_to_exact_size(Vec2::splat(18.))
                             .tint(color);
                         let title = RichText::new(title)
-                            .font(FontId::new(14., egui::FontFamily::Name("body-bold".into())))
+                            .font(theme::TextRole::NoticeTitle.font())
                             .color(color);
                         if update_button(ui, egui::Button::image_and_text(icon, title), false)
                             .clicked()
@@ -271,6 +280,8 @@ impl EditorApp {
                 .show(ctx, |ui| {
                     ui.set_width(width);
                     ui.set_max_height((screen.height() - 24.).max(0.));
+                    let body_spacing = ui.spacing().item_spacing.y;
+                    ui.spacing_mut().item_spacing.y = 0.;
                     project_dialogs::dialog_title(ui, "Level Editor updates", width, theme::LIGHT);
                     ui.spacing_mut().scroll = source_controls::scroll_style();
                     let visuals = source_controls::scroll_visuals(ui);
@@ -279,9 +290,17 @@ impl EditorApp {
                         .show(ui, |ui| {
                             *ui.visuals_mut() = visuals;
                             egui::Frame::new()
-                                .inner_margin(16)
+                                .inner_margin(egui::Margin::symmetric(
+                                    project_dialogs::DIALOG_SIDE_PADDING,
+                                    16,
+                                ))
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
+                                    ui.spacing_mut().item_spacing.y = body_spacing;
+                                    ui.style_mut().text_styles.insert(
+                                        egui::TextStyle::Body,
+                                        theme::TextRole::DialogBody.font(),
+                                    );
                                     self.update_dialog_body(
                                         ui,
                                         &mut dialog,
@@ -413,7 +432,7 @@ impl EditorApp {
                             ui.vertical(|ui| {
                                 ui.label(
                                     RichText::new(locale::tr(ui, "Update failed"))
-                                        .strong()
+                                        .font(theme::TextRole::NoticeTitle.font())
                                         .color(theme::ACCENT),
                                 );
                                 ui.add(
@@ -673,6 +692,52 @@ mod tests {
         let output = frame(&mut app, &ctx, vec![]);
         click(&mut app, &ctx, center(&output, "重试安装"));
         assert_eq!(shared.lock().unwrap().updater.test_install_requests, 1);
+    }
+
+    #[test]
+    fn compact_home_version_clears_the_update_banner() {
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        let mut app = EditorApp::empty();
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.));
+        for status in [
+            State::Failed("offline".into()),
+            State::Ready("2.0.0".into()),
+        ] {
+            state(&ctx).lock().unwrap().updater.state = status;
+            let mut draw = || {
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default()
+                            .show(ctx, |ui| app.library_home(ctx, ui, screen));
+                        app.update_dialog(ctx);
+                    },
+                )
+            };
+            draw();
+            let output = draw();
+            let version = env!("CARGO_PKG_VERSION");
+            let version = version.strip_suffix(".0").unwrap_or(version);
+            let version_rect = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(t) if t.galley.text() == version => {
+                        Some(t.galley.rect.translate(t.pos.to_vec2()))
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            let banner = ctx.memory(|m| m.area_rect(id().with("banner"))).unwrap();
+            assert!(
+                !banner.intersects(version_rect),
+                "{banner:?} overlaps {version_rect:?}"
+            );
+        }
     }
 
     #[test]

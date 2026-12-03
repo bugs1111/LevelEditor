@@ -42,13 +42,16 @@ fn group_heading(
     } else {
         Color32::from_rgb(115, 127, 157)
     };
-    painter.text(
-        rect.left_center() + egui::vec2(20., 0.),
+    if source_controls::single_line_text(
+        ui,
+        rect.with_min_x(rect.left() + 20.),
         Align2::LEFT_CENTER,
         title,
         FontId::proportional(13.),
         ink,
-    );
+    ) {
+        response.clone().detail_tooltip(title);
+    }
     if response.hovered() {
         painter.rect_stroke(
             rect,
@@ -61,18 +64,25 @@ fn group_heading(
 }
 
 fn any_condition(ui: &mut egui::Ui, selected: bool) -> bool {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 31.), Sense::click());
+    let width = ui.available_width();
+    let text = RichText::new(locale::tr(ui, "\"Any value\" / \"No value\""))
+        .italics()
+        .color(Color32::WHITE);
+    let galley = egui::WidgetText::from(text).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Wrap),
+        (width - 16.).max(1.),
+        egui::TextStyle::Body,
+    );
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(width, (galley.size().y + 4.).max(31.)),
+        Sense::click(),
+    );
     egui::Image::new(egui::include_image!("../../assets/img/any.png"))
         .texture_options(egui::TextureOptions::NEAREST_REPEAT)
         .uv(Rect::from_min_size(egui::Pos2::ZERO, rect.size() / 16.))
         .paint_at(ui, rect);
-    let text = RichText::new(locale::tr(ui, "\"Any value\" / \"No value\""))
-        .italics()
-        .color(Color32::WHITE);
-    let galley =
-        egui::WidgetText::from(text).into_galley(ui, None, rect.width(), egui::TextStyle::Body);
-    ui.painter().galley(
+    ui.painter_at(rect).galley(
         rect.left_center() + egui::vec2(8., -galley.size().y / 2.),
         galley,
         Color32::WHITE,
@@ -153,24 +163,23 @@ impl EditorApp {
         } else {
             Color32::WHITE
         };
-        let (position, align) = if list {
+        let (caption, align, font) = if list {
             (
-                swatch.right_center() + egui::vec2(8., 0.),
+                rect.with_min_x(swatch.right() + 8.)
+                    .with_max_x(rect.right() - 4.),
                 Align2::LEFT_CENTER,
+                theme::TextRole::FormValue.font(),
             )
         } else {
             (
-                rect.center_bottom() - egui::vec2(0., 11.),
+                rect.with_min_y(swatch.bottom()).shrink2(egui::vec2(2., 0.)),
                 Align2::CENTER_CENTER,
+                egui::TextStyle::Small.resolve(ui.style()),
             )
         };
-        painter.text(
-            position,
-            align,
-            label,
-            FontId::proportional(11.333),
-            foreground,
-        );
+        if source_controls::single_line_text(ui, caption, align, &label, font, foreground) {
+            response.clone().detail_tooltip(label);
+        }
         if selected || response.hovered() {
             painter.rect_stroke(
                 rect,

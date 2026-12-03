@@ -115,6 +115,30 @@ fn modal_panel_uses_the_source_canvas_mask_and_keeps_recovery_above_it() {
 }
 
 #[test]
+fn long_panel_titles_leave_the_close_button_clear() {
+    let ctx = egui::Context::default();
+    theme::configure(&ctx);
+    let title = "很长的自动规则图层名称 / A very long rule layer name";
+    for panel in [Panel::Rules, Panel::Layers] {
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                source_panel_header(ui, panel, 260., 53., title, false);
+            });
+        });
+        let (text, clip) = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) if t.galley.text() == title => Some((t, shape.clip_rect)),
+                _ => None,
+            })
+            .unwrap();
+        assert!(text.galley.elided && text.pos.x + text.galley.size().x <= clip.right() + 1.);
+        assert!(clip.right() - text.pos.x < 170.);
+    }
+}
+
+#[test]
 fn header_controls_do_not_change_the_panel_body_position() {
     let ctx = egui::Context::default();
     theme::configure(&ctx);

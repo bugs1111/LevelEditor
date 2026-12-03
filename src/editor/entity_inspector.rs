@@ -1,6 +1,7 @@
 //! Source EntityInstanceEditor: a right-edge inspector, independent of modal panels.
 use super::tools::Gesture;
 use super::*;
+use crate::app::chrome::ActionTooltip as _;
 use panels::source_controls;
 
 fn state_id() -> egui::Id {
@@ -38,7 +39,6 @@ fn coordinate(
     ui.push_id(key, |ui| {
         ui.spacing_mut().interact_size = egui::vec2(width, 21.);
         ui.spacing_mut().button_padding = egui::vec2(2., 1.);
-        ui.style_mut().override_font_id = Some(FontId::proportional(11.733));
         ui.visuals_mut().widgets.inactive.weak_bg_fill = theme::DARK;
         let draft_id = ui.id().with("coordinate-draft");
         let mut display = ui
@@ -288,13 +288,11 @@ impl EditorApp {
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
                             ui.set_min_width(width);
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(text(&def, "identifier", "Entity"))
-                                        .font(theme::TextRole::StrongBody.font())
-                                        .color(theme::ACCENT),
-                                )
-                                .truncate(),
+                            source_controls::truncated_label(
+                                ui,
+                                RichText::new(text(&def, "identifier", "Entity"))
+                                    .font(theme::TextRole::StrongBody.font())
+                                    .color(theme::ACCENT),
                             );
                         },
                     );
@@ -396,12 +394,9 @@ impl EditorApp {
                             let mut id = iid;
                             ui.add_sized(
                                 [(ui.available_width() - 43.).max(1.), 30.],
-                                egui::TextEdit::singleline(&mut id)
-                                    .font(FontId::proportional(10.667))
-                                    .margin(egui::Margin::symmetric(7, 0))
-                                    .vertical_align(egui::Align::Center)
-                                    .interactive(false),
-                            );
+                                source_controls::form_text_box(&mut id).interactive(false),
+                            )
+                            .detail_tooltip(iid);
                             source_controls::copy_iid_button(
                                 ui,
                                 iid,
@@ -434,6 +429,8 @@ impl EditorApp {
                         |ui| {
                             ui.horizontal_wrapped(|ui| {
                                 ui.spacing_mut().item_spacing = egui::vec2(2., 2.);
+                                ui.style_mut().override_font_id =
+                                    Some(egui::TextStyle::Small.resolve(ui.style()));
                                 for axis in 0..2 {
                                     if let Some(v) = coordinate(
                                         ui,
@@ -477,13 +474,10 @@ impl EditorApp {
                                 }
                                 if ui
                                     .add(
-                                        egui::Button::new(
-                                            RichText::new(locale::tr(
-                                                ui,
-                                                if cells { "cells" } else { "px" },
-                                            ))
-                                            .size(11.733),
-                                        )
+                                        egui::Button::new(locale::tr(
+                                            ui,
+                                            if cells { "cells" } else { "px" },
+                                        ))
                                         .small()
                                         .fill(theme::DARK),
                                     )

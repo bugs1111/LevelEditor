@@ -184,7 +184,7 @@ fn wizard_value(ui: &mut egui::Ui, values: &[Value], value: &mut i64, outer: boo
     } else {
         "Main IntGrid value"
     };
-    ui.label(locale::tr(ui, label));
+    ui.label(RichText::new(locale::tr(ui, label)).font(theme::TextRole::PropertyLabel.font()));
     ui.add_space(4.);
     let empty = locale::tr(
         ui,
@@ -236,17 +236,21 @@ fn wizard_value(ui: &mut egui::Ui, values: &[Value], value: &mut i64, outer: boo
             StrokeKind::Inside,
         );
     }
-    painter.text(
-        egui::pos2(x, rect.center().y),
+    let elided = source_controls::single_line_text(
+        ui,
+        rect.with_min_x(x).with_max_x(rect.right() - 8.),
         Align2::LEFT_CENTER,
-        selected,
-        FontId::proportional(if *value > 0 { 14.667 } else { 11. }),
+        &selected,
+        theme::TextRole::FormValue.font(),
         if button.hovered() {
             theme::DARK
         } else {
             Color32::WHITE
         },
     );
+    if elided {
+        button.clone().detail_tooltip(&selected);
+    }
     let old = *value;
     egui::Popup::menu(&button.on_hover_cursor(egui::CursorIcon::PointingHand))
         .width(rect.width())
@@ -542,8 +546,7 @@ impl EditorApp {
                                             ui.add_space(2.);
                                             ui.add_sized(
                                                 [189., 33.],
-                                                egui::TextEdit::singleline(&mut w.name)
-                                                    .margin(egui::Margin::symmetric(8, 7)),
+                                                source_controls::form_text_box(&mut w.name),
                                             );
                                             source_controls::form_heading(ui, "3. Auto-rendered tiles");
                                             ui.add_space(3.);
@@ -845,26 +848,29 @@ fn remap_value_row(ui: &mut egui::Ui, values: &[Value], old: i64, new: &mut i64,
     };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.;
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(width * 0.44, 34.), Sense::hover());
+        let (rect, source) = ui.allocate_exact_size(egui::vec2(width * 0.44, 34.), Sense::hover());
         ui.painter().rect_filled(rect, 2., old_color);
-        ui.painter().text(
-            rect.left_center() + egui::vec2(8., 0.),
+        if source_controls::single_line_text(
+            ui,
+            rect.shrink2(egui::vec2(8., 0.)),
             Align2::LEFT_CENTER,
-            old_label,
-            FontId::proportional(14.667),
+            &old_label,
+            theme::TextRole::FormValue.font(),
             Color32::WHITE,
-        );
+        ) {
+            source.detail_tooltip(old_label);
+        }
         let (arrow, _) = ui.allocate_exact_size(egui::vec2(18., 34.), Sense::hover());
         egui::Image::new(egui::include_image!("../../assets/icons/arrow_right.svg"))
             .paint_at(ui, Rect::from_center_size(arrow.center(), Vec2::splat(16.)));
-        let mut label = RichText::new(new_label);
+        let mut label = RichText::new(new_label).font(theme::TextRole::FormValue.font());
         if *new == old {
             label = label.italics();
         }
         let button = source_controls::add_sized_button(
             ui,
             [width * 0.56 - 18., 34.],
-            egui::Button::new(label).fill(new_color),
+            egui::Button::new(label).truncate().fill(new_color),
         );
         egui::Popup::menu(&button)
             .frame(source_controls::context_menu_frame(ui.style()).inner_margin(6))
@@ -895,12 +901,12 @@ fn remap_name_dialog(
         .show(ctx, |ui| {
             ui.set_width(360.);
             ui.add_space(12.);
-            ui.label(locale::tr(ui, "Name this new group"));
-            ui.add_space(8.);
-            let input = ui.add_sized(
-                [360., 33.],
-                egui::TextEdit::singleline(name).margin(egui::Margin::symmetric(8, 7)),
+            ui.label(
+                RichText::new(locale::tr(ui, "Name this new group"))
+                    .font(theme::TextRole::PropertyLabel.font()),
             );
+            ui.add_space(8.);
+            let input = ui.add_sized([360., 33.], source_controls::form_text_box(name));
             if opening {
                 input.request_focus();
                 source_controls::select_text_input(ctx, input.id, name);
@@ -990,6 +996,51 @@ const FRAGMENT_ICONS: [(u16, u16); 47] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_intgrid_names_stay_inside_the_wizard_and_remap_cells() {
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        let name = "Lava_岸边_very_long_project_identifier";
+        let values = [json!({"value": 1, "identifier": name})];
+        for language in [
+            locale::Language::English,
+            locale::Language::SimplifiedChinese,
+        ] {
+            locale::configure(&ctx, language);
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(196., 240.),
+                )),
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.set_width(180.);
+                    wizard_value(ui, &values, &mut 1, false);
+                    remap_value_row(ui, &values, 1, &mut 1, 180.);
+                });
+            });
+            let labels = out
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(t) if t.galley.text().contains(name) => Some(&t.galley),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(labels.len(), 2);
+            for galley in labels {
+                assert!(galley.elided, "{language:?}: {}", galley.text());
+                assert_eq!(
+                    galley.job.sections[0].format.font_id,
+                    theme::TextRole::FormValue.font()
+                );
+            }
+        }
+    }
+
     #[test]
     fn source_fragment_order_patterns_and_mirrored_rules() {
         let f = fragments();

@@ -71,15 +71,18 @@ impl PendingSync {
             Some(SyncAction::Remove) => remove.clone(),
             None => prompt.to_owned(),
         };
-        let text = RichText::new(summary).size(14.).color(if choice.is_none() {
-            theme::TEXT.gamma_multiply(0.6)
-        } else {
-            Color32::WHITE
-        });
+        let text = RichText::new(summary)
+            .font(theme::TextRole::FormValue.font())
+            .color(if choice.is_none() {
+                theme::TEXT.gamma_multiply(0.6)
+            } else {
+                Color32::WHITE
+            });
         source_controls::form_combo(("enum-sync-action", key))
             .width(ui.available_width().clamp(90., 348.))
             .selected_text(text)
             .show_ui(ui, |ui| {
+                ui.style_mut().override_font_id = Some(theme::TextRole::FormValue.font());
                 ui.selectable_value(&mut choice, None, prompt);
                 for target in options {
                     ui.selectable_value(
@@ -176,7 +179,7 @@ fn sync_changes(ui: &mut egui::Ui, project: &Project, pending: &mut PendingSync)
                     ui.label(
                         RichText::new(value)
                             .color(REMOVED)
-                            .size(13.333)
+                            .font(theme::TextRole::FormValue.font())
                             .strikethrough(),
                     );
                     change_badge(ui, false);
@@ -189,7 +192,11 @@ fn sync_changes(ui: &mut egui::Ui, project: &Project, pending: &mut PendingSync)
             {
                 let (_, value) = key.split_once('.').unwrap();
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(value).color(ADDED).size(13.333));
+                    ui.label(
+                        RichText::new(value)
+                            .color(ADDED)
+                            .font(theme::TextRole::FormValue.font()),
+                    );
                     change_badge(ui, true);
                 });
             }
@@ -206,7 +213,7 @@ fn sync_changes(ui: &mut egui::Ui, project: &Project, pending: &mut PendingSync)
                         ui.label(
                             RichText::new(if index == 4 { "(...)" } else { value })
                                 .color(theme::LIGHT)
-                                .size(13.333)
+                                .font(theme::TextRole::FormValue.font())
                                 .italics(),
                         );
                     }
@@ -317,7 +324,7 @@ impl EditorApp {
             .as_ref()
             .and_then(|project| project.make_relative_file_path(path).ok())
             .unwrap_or_else(|| path.display().to_string());
-        let width = ctx.content_rect().width().clamp(210., 440.);
+        let width = (ctx.content_rect().width() - 16.).clamp(1., 440.);
         let modal = egui::Modal::new(egui::Id::new("external-enum-file-modified"))
             .frame(project_dialogs::dialog_frame(0))
             .show(ctx, |ui| {
@@ -327,7 +334,7 @@ impl EditorApp {
                 egui::Frame::new().inner_margin(20).show(ui, |ui| {
                     let width = width - 40.;
                     ui.set_width(width);
-                    ui.label(RichText::new(locale::tr(ui, "The following file has been modified externally and should be updated:")).size(14.667).color(Color32::WHITE));
+                    ui.label(RichText::new(locale::tr(ui, "The following file has been modified externally and should be updated:")).font(theme::TextRole::DialogBody.font()).color(Color32::WHITE));
                     ui.add_space(14.);
                     egui::Frame::new()
                         .fill(theme::DARK)
@@ -335,10 +342,10 @@ impl EditorApp {
                         .inner_margin(4)
                         .show(ui, |ui| {
                             ui.set_width(width - 10.);
-                            ui.label(RichText::new(relative).size(14.667).strong().color(Color32::WHITE));
+                            ui.label(RichText::new(relative).font(theme::TextRole::StrongBody.font()).color(Color32::WHITE));
                         });
                     ui.add_space(14.);
-                    ui.label(RichText::new(locale::tr(ui, "What do you want to do?")).size(14.667).color(Color32::WHITE));
+                    ui.label(RichText::new(locale::tr(ui, "What do you want to do?")).font(theme::TextRole::DialogBody.font()).color(Color32::WHITE));
                     ui.add_space(16.);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 2.;
@@ -379,7 +386,7 @@ impl EditorApp {
             .unwrap_or(pending.path.as_os_str())
             .to_string_lossy()
             .into_owned();
-        let width = ctx.content_rect().width().clamp(210., 800.);
+        let width = (ctx.content_rect().width() - 16.).clamp(1., 800.);
         let modal = egui::Modal::new(id)
             .frame(project_dialogs::dialog_frame(0))
             .backdrop_color(Color32::from_black_alpha(90))
@@ -396,7 +403,7 @@ impl EditorApp {
                         .inner_margin(8)
                         .show(ui, |ui| {
                             ui.set_width(width - 18.);
-                            ui.label(RichText::new(locale::tr(ui, "This file was updated by an external program and you need to make some decisions with the changes that happened.")).size(14.667).color(Color32::WHITE));
+                            ui.label(RichText::new(locale::tr(ui, "This file was updated by an external program and you need to make some decisions with the changes that happened.")).font(theme::TextRole::DialogBody.font()).color(Color32::WHITE));
                         });
                     ui.add_space(16.);
                     let height = (ctx.content_rect().height() - 205.).clamp(100., 300.);
@@ -405,8 +412,7 @@ impl EditorApp {
                         .stroke(Stroke::new(1_f32, theme::LIGHT))
                         .inner_margin(12)
                         .show(ui, |ui| {
-                            let log_width = (ctx.content_rect().width() * 0.8).min(width);
-                            ui.set_width(log_width - 26.);
+                            ui.set_width(width - 26.);
                             ui.set_height(height - 26.);
                             ui.spacing_mut().item_spacing = egui::vec2(9., 2.);
                             egui::ScrollArea::vertical()

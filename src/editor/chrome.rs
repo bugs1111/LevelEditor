@@ -283,7 +283,6 @@ fn sidebar_guide(ui: &mut egui::Ui, kind: &str, empty: bool) {
 pub(super) fn source_tooltip_popup<'a>(
     response: &'a egui::Response,
     placement: Option<egui::emath::RectAlign>,
-    padding: egui::Margin,
 ) -> egui::Tooltip<'a> {
     use egui::emath::RectAlign;
 
@@ -301,18 +300,20 @@ pub(super) fn source_tooltip_popup<'a>(
     let mut tooltip = egui::Tooltip::for_widget(response)
         .width(0.)
         .gap(if placement.is_some() { 10. } else { 8. });
-    tooltip.popup = tooltip
-        .popup
-        .align(align)
-        .frame(source_tooltip_frame(padding));
+    tooltip.popup = tooltip.popup.align(align).frame(source_tooltip_frame());
     tooltip
 }
 
-fn source_tooltip_frame(padding: egui::Margin) -> egui::Frame {
+pub(super) fn tooltip_text_width(ctx: &egui::Context, reserved: f32) -> f32 {
+    (ctx.content_rect().width() - theme::TOOLTIP_PADDING.sum().x - reserved)
+        .clamp(1., theme::TOOLTIP_TEXT_WIDTH)
+}
+
+fn source_tooltip_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(theme::HELP_FILL)
         .corner_radius(4)
-        .inner_margin(padding)
+        .inner_margin(theme::TOOLTIP_PADDING)
         .shadow(egui::epaint::Shadow {
             offset: [0, 8],
             blur: 16,
@@ -328,13 +329,13 @@ pub(super) fn pointer_detail_tooltip(
     details: &[String],
 ) {
     let screen = ctx.content_rect();
-    let frame = source_tooltip_frame(egui::Margin::symmetric(18, 12));
+    let frame = source_tooltip_frame();
     let padding = frame.inner_margin;
     let mut job = egui::text::LayoutJob::simple(
         heading,
         theme::TextRole::TooltipHeading.font(),
         Color32::WHITE,
-        (screen.width() - padding.sum().x).clamp(1., theme::TOOLTIP_TEXT_WIDTH),
+        tooltip_text_width(ctx, 0.),
     );
     for line in details.iter().filter(|line| !line.is_empty()) {
         job.append(
@@ -394,13 +395,16 @@ impl ActionTooltip for egui::Response {
     fn detail_tooltip(self, text: impl AsRef<str>) -> Self {
         let text = text.as_ref();
         if !text.is_empty() && self.enabled() && egui::Tooltip::should_show_tooltip(&self, false) {
-            source_tooltip_popup(&self, None, egui::Margin::symmetric(18, 12)).show(|ui| {
-                ui.set_max_width(theme::TOOLTIP_TEXT_WIDTH);
-                ui.style_mut()
-                    .text_styles
-                    .insert(egui::TextStyle::Body, theme::TextRole::TooltipBody.font());
-                ui.visuals_mut().override_text_color = Some(theme::HELP_TEXT);
-                ui.label(text);
+            source_tooltip_popup(&self, None).show(|ui| {
+                ui.set_max_width(tooltip_text_width(ui.ctx(), 0.));
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(text)
+                            .font(theme::TextRole::TooltipBody.font())
+                            .color(theme::HELP_TEXT),
+                    )
+                    .wrap(),
+                );
             });
         }
         self
@@ -411,24 +415,35 @@ fn show_source_tooltip(response: &egui::Response, text: &str, keys: &[&str], rig
     let tooltip = source_tooltip_popup(
         response,
         right.then_some(egui::emath::RectAlign::RIGHT_START),
-        egui::Margin::symmetric(18, 12),
     );
     tooltip.show(|ui| {
         let (heading, body) = text
             .strip_prefix("**")
             .and_then(|text| text.split_once("**"))
             .map_or((None, text), |(heading, body)| (Some(heading), body.trim()));
+        let key_widths = keys
+            .iter()
+            .map(|key| shortcut_width(ui, key))
+            .collect::<Vec<_>>();
+        let keys_width = key_widths.iter().sum::<f32>();
+        let key_space = if keys.is_empty() {
+            0.
+        } else {
+            20. + keys_width
+        };
+        let max_width = tooltip_text_width(ui.ctx(), key_space);
         let body = ui.painter().layout(
             body.replace("\\n", "\n\n"),
             theme::TextRole::TooltipBody.font(),
             theme::HELP_TEXT,
-            theme::TOOLTIP_TEXT_WIDTH,
+            max_width,
         );
         let heading = heading.map(|heading| {
-            ui.painter().layout_no_wrap(
+            ui.painter().layout(
                 heading.into(),
                 theme::TextRole::TooltipHeading.font(),
                 Color32::WHITE,
+                max_width,
             )
         });
         let heading_height = heading.as_ref().map_or(0., |heading| heading.size().y + 4.);
@@ -438,21 +453,8 @@ fn show_source_tooltip(response: &egui::Response, text: &str, keys: &[&str], rig
                 .map_or(body.size().x, |heading| heading.size().x.max(body.size().x)),
             body.size().y + heading_height,
         );
-        let key_widths = keys
-            .iter()
-            .map(|key| shortcut_width(ui, key))
-            .collect::<Vec<_>>();
-        let keys_width = key_widths.iter().sum::<f32>();
         let (rect, _) = ui.allocate_exact_size(
-            egui::vec2(
-                text_size.x
-                    + if keys.is_empty() {
-                        0.
-                    } else {
-                        20. + keys_width
-                    },
-                text_size.y.max(23.5),
-            ),
+            egui::vec2(text_size.x + key_space, text_size.y.max(23.5)),
             Sense::hover(),
         );
         let text_pos = rect.left_center() - egui::vec2(0., text_size.y * 0.5);

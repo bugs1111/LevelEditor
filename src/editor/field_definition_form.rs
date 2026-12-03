@@ -434,7 +434,9 @@ fn field_display_select<'a>(
         |ui| {
             ui.set_max_width(width);
             source_controls::form_combo(id)
-                .selected_text(locale::tr(ui, label))
+                .selected_text(
+                    RichText::new(locale::tr(ui, label)).font(theme::TextRole::FormValue.font()),
+                )
                 .width(width)
                 .truncate()
                 .show_ui(ui, |ui| {
@@ -628,7 +630,13 @@ impl EditorApp {
                 FIELD_LABEL_WIDTH,
                 |ui| {
                     source_controls::form_combo(("field-language", uid))
-                        .selected_text(locale::tr(ui, language.as_deref().unwrap_or("Plain text")))
+                        .selected_text(
+                            RichText::new(locale::tr(
+                                ui,
+                                language.as_deref().unwrap_or("Plain text"),
+                            ))
+                            .font(theme::TextRole::FormValue.font()),
+                        )
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut language, None, locale::tr(ui, "Plain text"));
                             for (mode, label) in [
@@ -806,7 +814,7 @@ impl EditorApp {
                         ui.spacing_mut().item_spacing.x = 16.;
                         ui.style_mut()
                             .text_styles
-                            .insert(egui::TextStyle::Button, FontId::proportional(13.333));
+                            .insert(egui::TextStyle::Button, theme::TextRole::FormValue.font());
                         for (key, label) in [
                             ("symmetricalRef", "Symmetrical"),
                             ("allowOutOfLevelRef", "In any level"),

@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::chrome::ActionTooltip as _;
 use std::{cell::OnceCell, collections::HashMap};
 
 #[derive(Clone)]
@@ -424,11 +425,16 @@ fn result_labels(
         Destination::Level(LevelKey { world: None, .. }) => locale::tr(ui, "World"),
         _ => entry.context.as_str(),
     };
-    let context = ui.painter().layout_no_wrap(
-        context.into(),
-        FontId::proportional(12.),
-        Color32::PLACEHOLDER,
-    );
+    // The icon/category, gap and end padding use 114 points. Keep the main match
+    // readable even when a project gives its enclosing level a very long name.
+    let labels_width = (width - 114.).max(1.);
+    let context = egui::WidgetText::from(RichText::new(context).color(Color32::PLACEHOLDER))
+        .into_galley(
+            ui,
+            Some(egui::TextWrapMode::Truncate),
+            labels_width * 0.5,
+            egui::TextStyle::Small,
+        );
     let title = match entry.destination {
         Destination::World(None) => locale::tr(ui, "World").to_owned(),
         Destination::Level(_) => locale::format(ui, "Level {name}", &[("name", &entry.title)]),
@@ -438,16 +444,14 @@ fn result_labels(
     let mut job = egui::text::LayoutJob::single_section(
         title,
         egui::TextFormat {
-            font_id: FontId::proportional(13.333),
+            font_id: theme::TextRole::FormValue.font(),
             color: Color32::PLACEHOLDER,
             line_height: Some(15.),
             ..Default::default()
         },
     );
-    let available_width = width - 114. - context.size().x;
-    if available_width > 0. {
-        job.wrap.max_width = available_width;
-    }
+    let available_width = (labels_width - context.size().x).max(1.);
+    job.wrap.max_width = available_width;
     let mut layout = ui.painter().layout_job(job);
     if layout.rows.len() > 1 && layout.text().contains(' ') {
         // Browser wrapping excludes the space that breaks a line.
@@ -503,6 +507,11 @@ fn result_row(
     let (title, context) = result_labels(ui, entry, width);
     let right = rect.right() - 16.;
     let context_left = right - context.size().x;
+    let response = if context.elided {
+        response.detail_tooltip(context.text())
+    } else {
+        response
+    };
     ui.painter().galley(
         egui::pos2(context_left, rect.center().y - context.size().y / 2.),
         context,
@@ -1097,6 +1106,27 @@ mod tests {
             [row] if matches!(row.destination, Destination::LevelField(found) if found == key)
         ));
         assert!(app.search_results("north 南门").is_empty());
+    }
+
+    #[test]
+    fn long_search_context_leaves_room_for_the_match_in_a_compact_row() {
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        let entry = Entry {
+            category: Category::Entity,
+            title: "Player".into(),
+            context: "VeryLongLevelIdentifier".repeat(10),
+            keywords: "player".into(),
+            destination: Destination::Entity("instance".into()),
+        };
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let (title, context) = result_labels(ui, &entry, 300.);
+                assert!(context.elided);
+                assert!(title.size().x + context.size().x <= 300. - 114.);
+                assert_eq!(title.rows.len(), 1);
+            });
+        });
     }
 
     #[test]

@@ -144,7 +144,8 @@ fn diagnostics(ui: &mut egui::Ui, data: &ldtk_core::TileAnimations, p: &Project,
                     } else {
                         locale::tr(ui, reason).to_owned()
                     };
-                ui.colored_label(theme::ACCENT, label).on_hover_text(reason);
+                ui.colored_label(theme::ACCENT, &label)
+                    .detail_tooltip(&label);
             }
         });
 }
@@ -330,12 +331,7 @@ impl EditorApp {
             state,
             animation.as_ref(),
         );
-        if let Some(a) = &mut animation {
-            frames::show(ui, frames_area, &sheet, state, a, editable);
-        } else {
-            let mut column = child(ui, "empty frames", frames_area);
-            title(&mut column, "Frame sequence");
-        }
+        frames::show(ui, frames_area, &sheet, state, animation.as_mut(), editable);
         backdrop(ui, controls);
         let mut form = child(ui, "animation settings", controls.shrink(10.));
         title(&mut form, "Animation settings");
@@ -436,7 +432,9 @@ fn settings(ui: &mut egui::Ui, mode: &mut StartMode) {
             {
                 *cells_per_cycle = parsed;
             }
-            ui.label(locale::tr(ui, "cells"));
+            ui.label(
+                RichText::new(locale::tr(ui, "cells")).font(theme::TextRole::FormValue.font()),
+            );
         });
     }
 }

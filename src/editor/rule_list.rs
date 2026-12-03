@@ -111,10 +111,24 @@ fn rule_menu_row(
     icon: Option<egui::ImageSource<'static>>,
     has_tile: bool,
 ) -> egui::Response {
-    let row_height = if icon.is_some() || has_tile { 40. } else { 32. };
-    let height = row_height + 14. * detail.lines().count() as f32;
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::click());
+    let width = ui.available_width();
+    let description = (!detail.is_empty()).then(|| {
+        ui.painter().layout(
+            detail.to_owned(),
+            theme::TextRole::FormValue.font(),
+            Color32::WHITE,
+            (width - 40.).max(1.),
+        )
+    });
+    let title_height = if description.is_some() {
+        30.
+    } else if icon.is_some() || has_tile {
+        40.
+    } else {
+        32.
+    };
+    let height = title_height + description.as_ref().map_or(0., |g| g.size().y + 8.);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
     let painter = ui.painter_at(rect);
     if response.hovered() {
         painter.rect_filled(rect, 0., theme::ACCENT);
@@ -124,47 +138,37 @@ fn rule_menu_row(
         rect.max.y,
         Stroke::new(1_f32, theme::MEDIUM),
     );
+    let title = rect.with_max_y(rect.top() + title_height);
     if let Some(image) = &icon {
-        let icon_rect = rule_menu_icon_rect(rect);
-        let icon_rect = if detail.is_empty() {
-            icon_rect
-        } else {
-            icon_rect.translate(egui::vec2(0., rect.min.y + 15. - rect.center().y))
-        };
         egui::Image::new(image.clone())
             .tint(theme::TEXT)
-            .paint_at(ui, icon_rect);
+            .paint_at(ui, rule_menu_icon_rect(title));
     }
-    let x = rect.min.x
-        + match (icon.is_some(), has_tile) {
-            (true, true) => 70.,
-            (false, false) => 20.,
-            _ => 50.,
-        };
-    painter.text(
-        egui::pos2(
-            x,
-            if detail.is_empty() {
-                rect.center().y - 7.
-            } else {
-                rect.min.y + 7.
-            },
-        ),
-        Align2::LEFT_TOP,
-        label.to_uppercase(),
-        FontId::proportional(13.),
+    let inset = match (icon.is_some(), has_tile) {
+        (true, true) => 70.,
+        (false, false) => 20.,
+        _ => 50.,
+    };
+    if source_controls::single_line_text(
+        ui,
+        title
+            .with_min_x(title.left() + inset)
+            .with_max_x(title.right() - 8.),
+        Align2::LEFT_CENTER,
+        &label.to_uppercase(),
+        theme::TextRole::FormValue.font(),
         if response.hovered() {
             theme::DARK
         } else {
             theme::ACCENT
         },
-    );
-    if !detail.is_empty() {
-        painter.text(
-            egui::pos2(rect.min.x + 20., rect.min.y + 22.),
-            Align2::LEFT_TOP,
-            detail,
-            FontId::proportional(13.),
+    ) {
+        response.clone().detail_tooltip(label);
+    }
+    if let Some(galley) = description {
+        painter.galley_with_override_text_color(
+            egui::pos2(rect.left() + 20., title.bottom()),
+            galley,
             if response.hovered() {
                 theme::DARK
             } else {
@@ -567,7 +571,11 @@ impl EditorApp {
                     .unwrap_or_else(|| locale::tr(ui, "-- Select a tileset --").into());
                 let picker = source_controls::form_combo(("rule-instance-tileset", view.uid))
                     .width(width - 2.)
-                    .selected_text(RichText::new(selected).size(13.333).color(Color32::WHITE))
+                    .selected_text(
+                        RichText::new(selected)
+                            .font(theme::TextRole::FormValue.font())
+                            .color(Color32::WHITE),
+                    )
                     .icon(|ui, rect, _, _| {
                         let center = rect.center();
                         ui.painter().add(egui::Shape::line(
@@ -1200,7 +1208,7 @@ impl EditorApp {
                             fonts
                                 .layout_no_wrap(
                                     text(value, "id", "").to_uppercase(),
-                                    FontId::proportional(13.),
+                                    theme::TextRole::FormValue.font(),
                                     theme::TEXT,
                                 )
                                 .size()

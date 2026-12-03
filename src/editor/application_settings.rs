@@ -114,19 +114,18 @@ fn percent_label(value: f64) -> String {
 impl EditorApp {
     pub(in crate::app) fn show_settings_dialog(&mut self, ctx: &egui::Context) {
         let id = egui::Id::new("app-settings-dialog");
-        let height_id = id.with("content-height");
-        let content_height = ctx.data_mut(|data| data.get_temp::<f32>(height_id));
-        let screen_height = ctx.content_rect().height();
-        // The original switches to top-aligned scrolling when the form itself
-        // reaches the window height. Its footer is part of the scroll content.
-        let force_scroll = screen_height <= content_height.unwrap_or(590.);
         let width = 980.;
-        let mut area = egui::Modal::default_area(id)
-            .default_width(width + 2.)
+        let scroll_style = source_controls::scroll_style();
+        let viewport = (ctx.content_rect().size() - Vec2::splat(2.)).max(Vec2::ZERO);
+        let viewport_width = viewport.x.min(width + scroll_style.allocated_width());
+        let area = egui::Modal::default_area(id)
+            .default_width(viewport_width + 2.)
             .constrain(false);
-        if force_scroll {
-            area = area.anchor(egui::Align2::CENTER_TOP, Vec2::ZERO);
-        }
+        let opening = ctx.data_mut(|data| {
+            let opening = data.get_temp::<Session>(session_id()).is_none();
+            data.get_temp_mut_or_default::<Session>(session_id());
+            opening
+        });
         let frame = project_dialogs::dialog_frame(0)
             .corner_radius(0)
             .stroke(Stroke::new(1_f32, theme::LIGHT));
@@ -136,15 +135,13 @@ impl EditorApp {
             .frame(frame)
             .backdrop_color(Color32::from_black_alpha(140))
             .show(ctx, |ui| {
-                ui.set_max_width(if force_scroll { width + 10. } else { width });
-                ui.set_max_height(if force_scroll {
-                    (screen_height - 2.).max(0.)
-                } else {
-                    f32::INFINITY
-                });
-                ui.spacing_mut().scroll = source_controls::scroll_style();
+                ui.set_max_width(viewport_width);
+                ui.set_max_height(viewport.y);
+                ui.spacing_mut().scroll = scroll_style;
                 let content_visuals = source_controls::scroll_visuals(ui);
-                let mut scroll = egui::ScrollArea::vertical()
+                let mut scroll = egui::ScrollArea::both()
+                    .max_width(viewport_width)
+                    .max_height(viewport.y)
                     .id_salt("app-settings-scroll")
                     .auto_shrink([true, true])
                     .scroll_source(egui::scroll_area::ScrollSource {
@@ -152,74 +149,62 @@ impl EditorApp {
                         drag: false,
                         mouse_wheel: true,
                     });
-                if !force_scroll || content_height.is_none() {
-                    scroll = scroll.vertical_scroll_offset(0.);
+                if opening {
+                    scroll = scroll.scroll_offset(Vec2::ZERO);
                 }
-                scroll
-                    .show(ui, |ui| {
-                        *ui.visuals_mut() = content_visuals;
-                        ui.set_width(width);
-                        let top = ui.next_widget_position().y;
-                        ui.spacing_mut().item_spacing = egui::vec2(8., 10.);
-                        ui.style_mut()
-                            .text_styles
-                            .insert(egui::TextStyle::Body, FontId::proportional(12.667));
-                        ui.style_mut()
-                            .text_styles
-                            .insert(egui::TextStyle::Button, FontId::proportional(12.667));
-                        let (header, _) =
-                            ui.allocate_exact_size(egui::vec2(width, 53.), Sense::hover());
-                        ui.painter().rect_filled(header, 0., theme::LIGHT);
-                        egui::Image::new(egui::include_image!("../../assets/icons/settings.svg"))
-                            .paint_at(
-                                ui,
-                                Rect::from_min_size(
-                                    header.min + egui::vec2(20., 6.5),
-                                    Vec2::splat(40.),
-                                ),
-                            );
-                        ui.painter().text(
-                            header.min + egui::vec2(72., 26.5),
-                            Align2::LEFT_CENTER,
-                            locale::tr(ui, "APPLICATION SETTINGS"),
-                            theme::TextRole::DialogTitle.font(),
-                            Color32::WHITE,
+                scroll.show(ui, |ui| {
+                    *ui.visuals_mut() = content_visuals;
+                    ui.set_width(width);
+                    ui.spacing_mut().item_spacing = egui::vec2(8., 10.);
+                    ui.style_mut()
+                        .text_styles
+                        .insert(egui::TextStyle::Body, theme::TextRole::PropertyLabel.font());
+                    ui.style_mut()
+                        .text_styles
+                        .insert(egui::TextStyle::Button, theme::TextRole::FormValue.font());
+                    let (header, _) =
+                        ui.allocate_exact_size(egui::vec2(width, 53.), Sense::hover());
+                    ui.painter().rect_filled(header, 0., theme::LIGHT);
+                    egui::Image::new(egui::include_image!("../../assets/icons/settings.svg"))
+                        .paint_at(
+                            ui,
+                            Rect::from_min_size(
+                                header.min + egui::vec2(20., 6.5),
+                                Vec2::splat(40.),
+                            ),
                         );
-                        egui::Frame::new()
-                            .inner_margin(egui::Margin {
-                                left: 20,
-                                right: 20,
-                                top: 6,
-                                bottom: 20,
-                            })
-                            .show(ui, |ui| {
-                                ui.set_width(width - 40.);
-                                self.settings_properties(ui);
-                                let content_height = ui.next_widget_position().y - top;
-                                ui.add_space(6.);
-                                close = source_controls::add_sized_button(
-                                    ui,
-                                    [width - 40., 42.],
-                                    egui::Button::new(
-                                        RichText::new(locale::tr(ui, "CLOSE"))
-                                            .color(Color32::WHITE),
-                                    )
-                                    .fill(Color32::from_rgb(235, 78, 0)),
+                    ui.painter().text(
+                        header.min + egui::vec2(72., 26.5),
+                        Align2::LEFT_CENTER,
+                        locale::tr(ui, "APPLICATION SETTINGS"),
+                        theme::TextRole::PanelHeader.font(),
+                        Color32::WHITE,
+                    );
+                    egui::Frame::new()
+                        .inner_margin(egui::Margin {
+                            left: 20,
+                            right: 20,
+                            top: 6,
+                            bottom: 20,
+                        })
+                        .show(ui, |ui| {
+                            ui.set_width(width - 40.);
+                            self.settings_properties(ui);
+                            ui.add_space(6.);
+                            close = source_controls::add_sized_button(
+                                ui,
+                                [width - 40., 42.],
+                                egui::Button::new(
+                                    RichText::new(locale::tr(ui, "CLOSE")).color(Color32::WHITE),
                                 )
-                                .clicked();
-                                content_height
-                            })
-                            .inner
-                    })
-                    .inner
+                                .fill(Color32::from_rgb(235, 78, 0)),
+                            )
+                            .clicked();
+                        });
+                });
             });
         if close || modal.should_close() {
             self.show_panel(None);
-        } else if self.panel == Some(Panel::Settings) {
-            ctx.data_mut(|data| data.insert_temp(height_id, modal.inner));
-            if force_scroll != (screen_height <= modal.inner) {
-                ctx.request_repaint();
-            }
         }
     }
 
@@ -421,9 +406,6 @@ impl EditorApp {
     }
 
     pub(in crate::app) fn finish_settings_dialog(&mut self, ctx: &egui::Context) {
-        ctx.data_mut(|data| {
-            data.remove::<f32>(egui::Id::new("app-settings-dialog").with("content-height"));
-        });
         if let Some(session) = ctx.data_mut(|data| data.remove_temp::<Session>(session_id()))
             && session.changed
             && !session.save_failed
@@ -1030,7 +1012,7 @@ mod tests {
     }
 
     #[test]
-    fn source_app_settings_centers_fixed_columns_and_scrolls_the_entire_short_dialog() {
+    fn app_settings_keeps_both_columns_reachable_in_narrow_and_short_windows() {
         let (mut app, ctx) = setup_with_fonts(theme::use_reference_layout_fonts);
         let rect = || {
             egui::AreaState::load(&ctx, egui::Id::new("app-settings-dialog"))
@@ -1042,10 +1024,45 @@ mod tests {
             frame_size(&mut app, &ctx, vec![], narrow);
         }
         let centered = rect();
-        assert!((centered.width() - 982.).abs() < 1., "{centered:?}");
-        assert!(centered.left() < 0. && centered.right() > narrow.x);
+        assert!((centered.width() - narrow.x).abs() < 1., "{centered:?}");
         assert!((centered.center().x - narrow.x / 2.).abs() < 1.);
-        assert!((centered.center().y - narrow.y / 2.).abs() < 1.);
+        assert!(
+            centered.top() >= -0.5 && centered.bottom() <= narrow.y + 0.5,
+            "{centered:?}"
+        );
+        let before = frame_size(&mut app, &ctx, vec![], narrow);
+        let general = label(&before, "GENERAL");
+        let controls = label(&before, "CONTROLS");
+        assert!(general.x > 0.);
+        frame_size(
+            &mut app,
+            &ctx,
+            vec![
+                egui::Event::PointerMoved(controls),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(-400., 0.),
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            narrow,
+        );
+        for _ in 0..12 {
+            frame_size(&mut app, &ctx, vec![], narrow);
+        }
+        let scrolled = frame_size(&mut app, &ctx, vec![], narrow);
+        assert!(label(&scrolled, "CONTROLS").x < controls.x - 100.);
+        let right = scrolled
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.fill == theme::LIGHT && r.rect.height() == 53. => {
+                    Some(r.rect.right())
+                }
+                _ => None,
+            })
+            .expect("settings header spans both columns");
+        assert!(right <= narrow.x, "right edge at {right}");
 
         let short = egui::vec2(1050., 500.);
         for _ in 0..8 {

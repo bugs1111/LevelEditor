@@ -234,11 +234,27 @@ impl EditorApp {
         parent: &mut egui::Ui,
         rect: Rect,
     ) {
-        let width = (rect.width() * 0.8).clamp(960., 1200.);
+        // Keep the two history columns and the action bar usable at high UI zoom.
+        let minimum = egui::vec2(760., 560.);
+        if rect.width() < minimum.x || rect.height() < minimum.y {
+            let mut viewport = child(parent, rect, "home-viewport");
+            egui::ScrollArea::both().show(&mut viewport, |ui| {
+                let size = ui.available_size_before_wrap().max(minimum);
+                let (page, _) = ui.allocate_exact_size(size, Sense::hover());
+                self.home_page(ctx, ui, page);
+            });
+        } else {
+            self.home_page(ctx, parent, rect);
+        }
+    }
+
+    fn home_page(&mut self, ctx: &egui::Context, parent: &mut egui::Ui, rect: Rect) {
+        let width = (rect.width() * 0.8).clamp(960., 1200.).min(rect.width());
         let wrapper = Rect::from_center_size(rect.center(), egui::vec2(width, rect.height()));
+        let header_height = (rect.height() * 0.32).min((rect.height() * 0.9 - 404.).max(100.));
         let header = Rect::from_min_max(
             wrapper.min,
-            egui::pos2(wrapper.right(), wrapper.top() + rect.height() * 0.32),
+            egui::pos2(wrapper.right(), wrapper.top() + header_height),
         );
         let main = Rect::from_min_max(
             egui::pos2(wrapper.left(), header.bottom()),
@@ -264,32 +280,51 @@ impl EditorApp {
         ) {
             paint_contained(parent.painter(), &texture, main, egui::Align2::CENTER_TOP);
         }
-        parent.painter().text(
-            egui::pos2(header.left() + 8., header.center().y),
-            egui::Align2::LEFT_CENTER,
-            "Level Editor",
-            FontId::new(80., egui::FontFamily::Name("heading".into())),
-            Color32::from_rgb(255, 125, 10),
-        );
         let version = env!("CARGO_PKG_VERSION")
             .strip_suffix(".0")
             .unwrap_or(env!("CARGO_PKG_VERSION"));
-        let mut job = egui::text::LayoutJob::default();
-        job.append(
-            version,
-            0.,
-            egui::TextFormat {
-                font_id: FontId::new(140., egui::FontFamily::Name("heading".into())),
-                color: theme::LIGHT,
-                extra_letter_spacing: -8.4,
-                ..Default::default()
-            },
+        let font = |size| FontId::new(size, egui::FontFamily::Name("heading".into()));
+        let version_galley = |scale: f32| {
+            parent
+                .painter()
+                .layout_job(egui::text::LayoutJob::single_section(
+                    version.to_owned(),
+                    egui::TextFormat {
+                        font_id: font(140. * scale),
+                        color: theme::LIGHT,
+                        extra_letter_spacing: -8.4 * scale,
+                        ..Default::default()
+                    },
+                ))
+        };
+        let title_color = Color32::from_rgb(255, 125, 10);
+        let title = parent
+            .painter()
+            .layout_no_wrap("Level Editor".into(), font(80.), title_color);
+        let full_version = version_galley(1.);
+        let text_top = crate::app::update_dialog::banner_rect(ctx)
+            .filter(|banner| banner.intersects(header))
+            .map_or(header.top(), |banner| banner.bottom() + 4.);
+        let text_height = title.size().y.max(full_version.size().y);
+        let header_scale = ((width - 40.) / (title.size().x + full_version.size().x))
+            .min((header.bottom() - text_top - 8.).max(1.) / text_height)
+            .min(1.);
+        let text_y = header
+            .center()
+            .y
+            .max(text_top + header_scale * text_height * 0.5);
+        parent.painter().text(
+            egui::pos2(header.left() + 8., text_y),
+            egui::Align2::LEFT_CENTER,
+            "Level Editor",
+            font(80. * header_scale),
+            title_color,
         );
-        let galley = parent.fonts_mut(|fonts| fonts.layout_job(job));
+        let galley = version_galley(header_scale);
         let version_rect = Rect::from_min_size(
             egui::pos2(
                 header.right() - 16. - galley.size().x,
-                header.center().y - galley.size().y * 0.5 + 4.,
+                text_y - galley.size().y * 0.5 + 4.,
             ),
             galley.size(),
         );
@@ -945,18 +980,8 @@ impl EditorApp {
                             text_right = backup.max_rect().left() - 8.;
                         }
                     }
-                    let text_rect = Rect::from_min_max(
-                        row.min
-                            + egui::vec2(
-                                8.,
-                                if files && !sample {
-                                    6.
-                                } else {
-                                    (row.height() - 19.) / 2.
-                                },
-                            ),
-                        egui::pos2(text_right, row.bottom()),
-                    );
+                    let text_left = row.left() + 8.;
+                    let text_width = (text_right - text_left).max(0.);
                     let font = FontId::new(
                         16.,
                         if missing {
@@ -970,7 +995,7 @@ impl EditorApp {
                             title.to_string(),
                             font,
                             text_color,
-                            text_rect.width(),
+                            text_width,
                         )
                     } else {
                         path_job(&path, text_color, true, missing)
@@ -980,29 +1005,33 @@ impl EditorApp {
                             section.format.color = text_color;
                         }
                     }
-                    job.wrap.max_width = text_rect.width();
+                    job.wrap.max_width = text_width;
                     job.wrap.max_rows = 1;
                     job.wrap.break_anywhere = true;
                     if missing && files {
                         job.sections[0].format.strikethrough = Stroke::new(1_f32, text_color);
                     }
                     let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
-                    ui.painter().galley(text_rect.min, galley, text_color);
+                    let title_y = if files && !sample {
+                        row.top() + 6.
+                    } else {
+                        row.center().y - galley.size().y * 0.5
+                    };
+                    let path_y = title_y + galley.size().y;
+                    ui.painter()
+                        .galley(egui::pos2(text_left, title_y), galley, text_color);
                     if files && !sample {
                         let path_color = mix_color(color, Color32::WHITE, 0.6);
                         let mut job = path_job(directory, path_color, false, false);
                         for section in &mut job.sections {
                             section.format.color = section.format.color.gamma_multiply(0.55);
                         }
-                        job.wrap.max_width = text_rect.width();
+                        job.wrap.max_width = text_width;
                         job.wrap.max_rows = 1;
                         job.wrap.break_anywhere = true;
                         let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
-                        ui.painter().galley(
-                            egui::pos2(text_rect.left(), row.top() + 25.),
-                            galley,
-                            path_color,
-                        );
+                        ui.painter()
+                            .galley(egui::pos2(text_left, path_y), galley, path_color);
                     }
                     if response
                         .clone()
@@ -1308,7 +1337,7 @@ impl EditorApp {
                 if ui
                     .interact(close, id.with("close"), Sense::click())
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text(locale::tr(ui, "Close"))
+                    .action_tooltip(locale::tr(ui, "Close"))
                     .clicked()
                 {
                     ui.close();
@@ -1329,12 +1358,18 @@ mod tests {
         ctx: &egui::Context,
         events: Vec<egui::Event>,
     ) -> egui::FullOutput {
+        home_frame_sized(app, ctx, egui::vec2(1440., 900.), events)
+    }
+
+    fn home_frame_sized(
+        app: &mut EditorApp,
+        ctx: &egui::Context,
+        size: Vec2,
+        events: Vec<egui::Event>,
+    ) -> egui::FullOutput {
         ctx.run(
             egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1440., 900.),
-                )),
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)),
                 events,
                 ..Default::default()
             },
@@ -1402,6 +1437,67 @@ mod tests {
         let hint_rect = Rect::from_min_size(hint.pos, hint.galley.size());
         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(r)
             if r.rect.contains_rect(hint_rect) && r.corner_radius==egui::CornerRadius::same(16) && r.stroke.color==theme::LIGHT)));
+    }
+
+    #[test]
+    fn home_fits_compact_windows_without_cropping_the_header_or_actions() {
+        for language in [
+            locale::Language::English,
+            locale::Language::SimplifiedChinese,
+        ] {
+            let ctx = egui::Context::default();
+            theme::configure(&ctx);
+            locale::set(&ctx, language);
+            let mut app = EditorApp::empty();
+            for height in [600., 900.] {
+                let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., height));
+                home_frame_sized(&mut app, &ctx, screen.size(), vec![]);
+                let output = home_frame_sized(&mut app, &ctx, screen.size(), vec![]);
+                for label in [
+                    "Level Editor",
+                    "Examples",
+                    "Load",
+                    "Import",
+                    "Support my work",
+                ] {
+                    let rect = text_rect(&output, language.translate(label));
+                    assert!(screen.contains_rect(rect), "{language:?}: {label} {rect:?}");
+                }
+                let version = env!("CARGO_PKG_VERSION");
+                assert!(
+                    text_rect(&output, "Level Editor").right()
+                        < text_rect(&output, version.strip_suffix(".0").unwrap_or(version)).left()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn smaller_home_can_scroll_to_actions_beyond_the_viewport() {
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        let mut app = EditorApp::empty();
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500., 440.));
+        let mut draw = |events| home_frame_sized(&mut app, &ctx, screen.size(), events);
+        draw(vec![]);
+        let initial = draw(vec![]);
+        assert!(!screen.contains_rect(text_rect(&initial, "Support my work")));
+        draw(vec![
+            egui::Event::PointerMoved(egui::pos2(220., 55.)),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(-320., 0.),
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        let mut scrolled = draw(vec![]);
+        for _ in 0..15 {
+            scrolled = draw(vec![]);
+            if screen.contains_rect(text_rect(&scrolled, "Support my work")) {
+                break;
+            }
+        }
+        assert!(screen.contains_rect(text_rect(&scrolled, "Support my work")));
     }
 
     #[test]

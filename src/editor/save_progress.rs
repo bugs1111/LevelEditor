@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::chrome::ActionTooltip as _;
 use ldtk_core::SaveStage;
 use std::time::Duration;
 
@@ -236,17 +237,18 @@ fn card(ui: &mut egui::Ui, width: f32, title: &str, ratio: f32, task_label: Opti
             let width = (width - 18.).max(1.);
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 0.;
-            let (heading, _) = ui.allocate_exact_size(egui::vec2(width, 30.), Sense::hover());
-            let painter = ui
-                .painter()
-                .with_clip_rect(ui.clip_rect().intersect(heading));
-            painter.text(
-                heading.left_center() - egui::vec2(0., 3.),
+            let (heading, response) =
+                ui.allocate_exact_size(egui::vec2(width, 30.), Sense::hover());
+            if panels::source_controls::single_line_text(
+                ui,
+                heading,
                 Align2::LEFT_CENTER,
                 title,
                 FontId::new(18.667, egui::FontFamily::Name("panel-title".into())),
                 theme::ACCENT,
-            );
+            ) {
+                response.detail_tooltip(title);
+            }
             let (track, _) = ui.allocate_exact_size(egui::vec2(width, 12.), Sense::hover());
             ui.painter().rect(
                 track,
@@ -287,14 +289,18 @@ fn card(ui: &mut egui::Ui, width: f32, title: &str, ratio: f32, task_label: Opti
                 },
             );
             if let Some(label) = task_label {
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 20.), Sense::hover());
-                ui.painter().text(
-                    rect.right_top() - egui::vec2(1., 0.),
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(width, 20.), Sense::hover());
+                if panels::source_controls::single_line_text(
+                    ui,
+                    rect.with_max_x(rect.right() - 1.),
                     Align2::RIGHT_TOP,
                     label,
-                    FontId::proportional(12.),
+                    egui::TextStyle::Small.resolve(ui.style()),
                     Color32::from_rgb(115, 127, 157),
-                );
+                ) {
+                    response.detail_tooltip(label);
+                }
             }
         });
 }
@@ -302,6 +308,34 @@ fn card(ui: &mut egui::Ui, width: f32, title: &str, ratio: f32, task_label: Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_save_and_export_names_fit_inside_their_progress_card() {
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        let title = "Saving a very long project filename".repeat(8);
+        let detail = "Level Very_Long_Level_Identifier".repeat(8);
+        let output = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                card(ui, 260., &title, 0.5, Some(&detail));
+            });
+        });
+        for label in [&title, &detail] {
+            let (clip, text) = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => {
+                        Some((shape.clip_rect, text))
+                    }
+                    _ => None,
+                })
+                .expect("progress label");
+            assert!(
+                text.galley.elided && clip.expand(1.).contains_rect(text.visual_bounding_rect())
+            );
+        }
+    }
 
     #[test]
     fn preview_154_save_title_keeps_the_completed_meter_above_a_new_export() {

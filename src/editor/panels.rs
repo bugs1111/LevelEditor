@@ -195,7 +195,7 @@ fn tileset_tag_enum_picker(
     let mut next = current;
     source_controls::form_combo("tileset-tag-source-enum")
         .width(ui.available_width().min(465.))
-        .selected_text(selected)
+        .selected_text(RichText::new(selected).font(theme::TextRole::FormValue.font()))
         .show_ui(ui, |ui| {
             ui.selectable_value(&mut next, None, locale::tr(ui, "-- None --"));
             for (name, entries) in &groups {
@@ -2464,7 +2464,7 @@ impl EditorApp {
                 .map(|(key, min, suffix)| {
                     let caption = ui.painter().layout_no_wrap(
                         locale::tr(ui, suffix).to_owned(),
-                        FontId::proportional(14.667),
+                        theme::TextRole::FormValue.font(),
                         Color32::from_white_alpha(128),
                     );
                     (key, min, def[key].as_i64().unwrap_or(min), caption)
@@ -2653,7 +2653,10 @@ impl EditorApp {
                         let mut mode = text(selection, "mode", "Stamp").to_owned();
                         let old = mode.clone();
                         source_controls::form_combo(ui.id().with("mode"))
-                            .selected_text(locale::tr(ui, &mode))
+                            .selected_text(
+                                RichText::new(locale::tr(ui, &mode))
+                                    .font(theme::TextRole::FormValue.font()),
+                            )
                             .show_ui(ui, |ui| {
                                 ui.selectable_value(
                                     &mut mode,
@@ -2895,7 +2898,8 @@ impl EditorApp {
         if self.project.is_none() {
             return;
         }
-        ui.label(locale::tr(ui, "Export current project"));
+        source_controls::form_heading_line(ui, "Export current project");
+        let button_size = egui::vec2(ui.available_width(), 36.);
         for (label, format) in [
             ("Super simple export", "simple"),
             ("Layer and level PNGs", "png"),
@@ -2907,7 +2911,7 @@ impl EditorApp {
             if source_controls::add_enabled_button(
                 ui,
                 !self.is_busy(),
-                egui::Button::new(locale::tr(ui, label)),
+                egui::Button::new(locale::tr(ui, label)).min_size(button_size),
             )
             .clicked()
                 && let Some(dir) = FileDialog::new().pick_folder()
@@ -2916,12 +2920,16 @@ impl EditorApp {
             }
         }
         ui.small(locale::tr(ui, "GameMaker export follows the original experimental exporter: entity instances and generated auto-layers are not exported."));
-        if source_controls::button(ui, "Import Ogmo project…").clicked() {
+        if source_controls::add_sized_button(
+            ui,
+            button_size,
+            egui::Button::new(locale::tr(ui, "Import Ogmo project…")),
+        )
+        .clicked()
+        {
             self.request(ui.ctx(), Action::BrowseOgmo);
         }
-        ui.add_space(12.);
         source_controls::form_heading(ui, "User custom commands");
-        ui.add_space(13.);
         self.source_project_commands(ui);
     }
 
@@ -4308,6 +4316,102 @@ mod tests {
         assert_eq!(patch["bgPos"], Value::Null);
         assert_eq!(patch["__bgPos"], Value::Null);
     }
+    fn panel_frame(project: Project, panel: Panel) -> egui::FullOutput {
+        let mut app = EditorApp::empty();
+        app.set_project(project);
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        let mut draw = |time| {
+            ctx.run(
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1440., 1000.),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| assert!(app.source_panel(ctx, panel)),
+            )
+        };
+        draw(0.);
+        draw(1.)
+    }
+
+    fn panel_text<'a>(output: &'a egui::FullOutput, label: &str) -> &'a egui::epaint::TextShape {
+        output
+            .shapes
+            .iter()
+            .find_map(|item| match &item.shape {
+                egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(label) => Some(t),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {label}"))
+    }
+
+    #[test]
+    fn entity_settings_align_documentation_and_size_values() {
+        let mut project = Project::new();
+        let uid = project.add_entity_def("Actor", 37, 24).unwrap();
+        project
+            .update_entity_definition(uid, &json!({"doc":"Example documentation"}))
+            .unwrap();
+        let output = panel_frame(project, Panel::Entities);
+        let doc = panel_text(&output, "Example documentation");
+        let width = panel_text(&output, "37");
+        assert!(
+            (doc.pos.x - width.pos.x).abs() <= 1.,
+            "documentation at {}, width at {}",
+            doc.pos.x,
+            width.pos.x
+        );
+        assert_eq!(
+            doc.galley.job.sections[0].format.font_id,
+            theme::TextRole::FormValue.font()
+        );
+    }
+
+    #[test]
+    fn export_sections_share_heading_style_and_action_column() {
+        let output = panel_frame(Project::new(), Panel::Export);
+        for heading in ["Export current project", "User custom commands"] {
+            let text = panel_text(&output, heading);
+            assert_eq!(
+                text.galley.job.sections[0].format.font_id,
+                theme::TextRole::SectionTitle.font(),
+                "{heading}"
+            );
+        }
+        let button = |name| {
+            let text = panel_text(&output, name);
+            let center = text.pos + 0.5 * text.galley.size();
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(r) if r.rect.contains(center) && r.stroke.width > 0. => {
+                        Some(r.rect)
+                    }
+                    _ => None,
+                })
+                .min_by(|a, b| a.area().total_cmp(&b.area()))
+                .unwrap()
+        };
+        let simple = button("Super simple export");
+        for label in [
+            "Layer and level PNGs",
+            "IntGrid CSV files",
+            "Tiled TMX",
+            "Tiled JSON (.tmj)",
+            "GameMaker Studio 2 rooms",
+            "Import Ogmo project…",
+        ] {
+            let rect = button(label);
+            assert_eq!(simple.x_range(), rect.x_range(), "{label}");
+            assert_eq!(simple.height(), rect.height(), "{label}");
+        }
+    }
+
     #[test]
     fn original_project_property_panels_draw_without_mutating_the_document() {
         let mut app = EditorApp::empty();

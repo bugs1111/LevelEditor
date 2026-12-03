@@ -143,6 +143,7 @@ fn buffered_text_kind(
     }
     let edit = if multiline {
         egui::TextEdit::multiline(&mut draft)
+            .font(theme::TextRole::FormValue.font())
             .margin(egui::Margin::same(panels::source_controls::FORM_TEXT_INSET))
     } else {
         panels::source_controls::form_text_box(&mut draft)

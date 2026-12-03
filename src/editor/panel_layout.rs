@@ -106,19 +106,29 @@ fn source_panel_header(
         ),
         icon,
     );
-    ui.painter().text(
-        rect.min + egui::vec2(if rules { 54. } else { 72. }, header_height / 2.),
-        Align2::LEFT_CENTER,
-        heading,
-        FontId::new(20., egui::FontFamily::Name("panel-header".into())),
-        Color32::WHITE,
-    );
     let close_icon_size = 22.667;
     let close_width = close_icon_size + if rules { 8. } else { 14. };
     let close_rect = Rect::from_min_size(
         rect.right_top() + egui::vec2(-21. - close_width, 8.),
         egui::vec2(close_width, if rules { close_width } else { 38. }),
     );
+    let left = rect.left() + if rules { 54. } else { 72. };
+    let title_rect = Rect::from_min_max(
+        egui::pos2(left, rect.top()),
+        egui::pos2((close_rect.left() - 8.).max(left), rect.bottom()),
+    );
+    if source_controls::single_line_text(
+        ui,
+        title_rect,
+        Align2::LEFT_CENTER,
+        heading,
+        theme::TextRole::PanelHeader.font(),
+        Color32::WHITE,
+    ) {
+        use crate::app::chrome::ActionTooltip as _;
+        ui.interact(title_rect, header.id.with("title"), Sense::hover())
+            .detail_tooltip(heading);
+    }
     let sense = if backup_locked {
         Sense::hover()
     } else {
@@ -262,15 +272,10 @@ fn tint(color: Color32, toward: Color32, ratio: f32) -> Color32 {
     )
 }
 fn row(ui: &mut egui::Ui, label: &str, body: impl FnOnce(&mut egui::Ui)) {
-    row_width(ui, label, 124., body);
+    row_width(ui, label, source_controls::PROPERTY_LABEL_WIDTH, body);
 }
 fn row_width(ui: &mut egui::Ui, label: &str, label_width: f32, body: impl FnOnce(&mut egui::Ui)) {
-    row_width_with_label(
-        ui,
-        label_width,
-        |ui| source_controls::property_label_with_width(ui, label, label, label_width),
-        body,
-    );
+    source_controls::form_row_wrapped(ui, label, label, label_width, body);
 }
 fn row_width_with_label(
     ui: &mut egui::Ui,
@@ -285,7 +290,7 @@ fn row_width_with_label(
             egui::Layout::right_to_left(egui::Align::Center),
             label,
         );
-        ui.add_space(10.);
+        ui.add_space(source_controls::FORM_COLUMN_GAP);
         ui.allocate_ui_with_layout(
             egui::vec2((ui.available_width() - 2.).max(40.), 30.),
             egui::Layout::left_to_right(egui::Align::Center),

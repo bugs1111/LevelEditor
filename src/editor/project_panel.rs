@@ -14,7 +14,7 @@ fn project_row<R>(
     body: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
     let response = if matches!(key, "exportLevelBg" | "pngFilePattern") {
-        source_controls::form_row_left_aligned(ui, label, key, 250., body)
+        source_controls::form_row_left_wrapped(ui, label, key, 250., body)
     } else {
         source_controls::form_grid_row(ui, label, key, egui::vec2(250., 30.), body)
     };
@@ -621,13 +621,13 @@ impl EditorApp {
         let mut patch = json!({});
         project_row(ui, "Default layer grid", "defaultGridSize", |ui| {
             project_number(ui, project, &mut patch, "defaultGridSize", 1, 1024);
-            ui.label("px");
+            ui.label(RichText::new("px").font(theme::TextRole::FormValue.font()));
         });
         project_row(ui, "Default entity size", "Default entity size", |ui| {
             project_number(ui, project, &mut patch, "defaultEntityWidth", 1, 65536);
-            ui.label("×");
+            ui.label(RichText::new("×").font(theme::TextRole::FormValue.font()));
             project_number(ui, project, &mut patch, "defaultEntityHeight", 1, 65536);
-            ui.label("px");
+            ui.label(RichText::new("px").font(theme::TextRole::FormValue.font()));
         });
         let reset_level_name = project_row(ui, "Default level identifiers", "levelName", |ui| {
             if let Some(change) = name_pattern::show(

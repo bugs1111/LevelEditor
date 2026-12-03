@@ -143,21 +143,12 @@ impl EditorApp {
             ui.horizontal(|ui| {
                 let entity_add_width = 165.;
                 ui.spacing_mut().item_spacing.x = 2.;
-                let create = if compact || panel == Panel::Enums {
-                    let size = if compact {
-                        [ui.available_width(), 41.]
-                    } else {
-                        [ui.available_width() - 72., 43.]
-                    };
-                    definition_list_add(ui, size)
-                } else {
-                    let width = if panel == Panel::Entities {
-                        entity_add_width
-                    } else {
-                        ui.available_width()
-                    };
-                    orange(ui, "⊞", egui::vec2(width, 41.))
+                let size = match panel {
+                    Panel::Entities => [entity_add_width, 41.],
+                    Panel::Enums => [ui.available_width() - 72., 43.],
+                    _ => [ui.available_width(), 41.],
                 };
+                let create = definition_list_add(ui, size);
                 if create
                     .action_tooltip(locale::tr(ui, "Create definition"))
                     .clicked()
@@ -461,13 +452,16 @@ impl EditorApp {
                     } else {
                         name
                     };
-                    ui.painter().text(
-                        rect.left_center() + egui::vec2(24., 0.),
+                    if source_controls::single_line_text(
+                        ui,
+                        rect.with_min_x(rect.left() + 24.),
                         Align2::LEFT_CENTER,
-                        heading.to_uppercase(),
+                        &heading.to_uppercase(),
                         FontId::new(14., egui::FontFamily::Name("panel-title".into())),
                         theme::ACCENT,
-                    );
+                    ) {
+                        response.clone().detail_tooltip(heading);
+                    }
                     if response.clicked() {
                         open = !open;
                         self.settings.set_ui_state_int(&key, None, i64::from(open));
@@ -578,24 +572,16 @@ impl EditorApp {
                                             } else {
                                                 theme::TEXT
                                             };
-                                            let name = egui::WidgetText::from(
-                                                RichText::new(label).color(ink),
-                                            );
-                                            let galley = name.into_galley(
+                                            if source_controls::single_line_text(
                                                 ui,
-                                                Some(egui::TextWrapMode::Truncate),
-                                                (rect.width() - label_offset).max(0.),
+                                                rect.with_min_x(rect.left() + label_offset),
+                                                Align2::LEFT_CENTER,
+                                                label,
                                                 FontId::proportional(14.),
-                                            );
-                                            ui.painter().galley(
-                                                rect.left_center()
-                                                    + egui::vec2(
-                                                        label_offset,
-                                                        -galley.size().y / 2.,
-                                                    ),
-                                                galley,
                                                 ink,
-                                            );
+                                            ) {
+                                                response.clone().detail_tooltip(label);
+                                            }
                                             response.widget_info(|| {
                                                 egui::WidgetInfo::selected(
                                                     egui::WidgetType::SelectableLabel,
@@ -613,8 +599,9 @@ impl EditorApp {
                                                 ),
                                                 Sense::click(),
                                             );
-                                            ui.painter_at(rect).text(
-                                                rect.left_center(),
+                                            if source_controls::single_line_text(
+                                                ui,
+                                                rect,
                                                 Align2::LEFT_CENTER,
                                                 label,
                                                 FontId::proportional(14.),
@@ -623,7 +610,9 @@ impl EditorApp {
                                                 } else {
                                                     Color32::WHITE
                                                 },
-                                            );
+                                            ) {
+                                                response.clone().detail_tooltip(label);
+                                            }
                                             response
                                         } else {
                                             let (rect, _) = ui.allocate_exact_size(
@@ -637,13 +626,15 @@ impl EditorApp {
                                             source_controls::add_sized_button(
                                                 ui,
                                                 [available, 32.],
-                                                egui::Button::new(RichText::new(label).color(
-                                                    if selected {
-                                                        Color32::BLACK
-                                                    } else {
-                                                        tint(color, Color32::WHITE, 0.4)
-                                                    },
-                                                ))
+                                                egui::Button::new(
+                                                    RichText::new(label).size(14.).color(
+                                                        if selected {
+                                                            Color32::BLACK
+                                                        } else {
+                                                            tint(color, Color32::WHITE, 0.4)
+                                                        },
+                                                    ),
+                                                )
                                                 .truncate()
                                                 .frame(false),
                                             )

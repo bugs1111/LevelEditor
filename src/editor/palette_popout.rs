@@ -1,5 +1,6 @@
 //! TilePalette's unfitted hover expansion and source directional auto-closing.
 use super::*;
+use crate::app::chrome::ActionTooltip as _;
 use serde_json::json;
 
 fn tileset_selector_id() -> egui::Id {
@@ -231,22 +232,29 @@ impl EditorApp {
                 Stroke::new(1_f32, border),
                 StrokeKind::Inside,
             );
-            let font = FontId::proportional(13.333);
+            let font = theme::TextRole::FormValue.font();
             let caption = Rect::from_min_max(
                 selector.min + egui::vec2(8., 0.),
                 selector.max - egui::vec2(18., 0.),
             );
             let full = painter.layout_no_wrap(value.clone(), font.clone(), Color32::WHITE);
-            let galley = if full.size().x <= caption.width() {
-                full
+            if full.size().x <= caption.width() {
+                painter.with_clip_rect(caption).galley(
+                    caption.left_center() - egui::vec2(0., full.size().y / 2.),
+                    full,
+                    Color32::WHITE,
+                );
             } else {
-                painter.layout_no_wrap(choices[current].1.clone(), font, Color32::WHITE)
-            };
-            painter.with_clip_rect(caption).galley(
-                caption.left_center() - egui::vec2(0., galley.size().y / 2.),
-                galley,
-                Color32::WHITE,
-            );
+                panels::source_controls::single_line_text(
+                    ui,
+                    caption,
+                    Align2::LEFT_CENTER,
+                    &choices[current].1,
+                    font,
+                    Color32::WHITE,
+                );
+                response.clone().detail_tooltip(value);
+            }
             let arrow = selector.right_center() - egui::vec2(9., 0.);
             painter.add(egui::Shape::line(
                 vec![

@@ -157,33 +157,39 @@ fn row_contents(
     );
     sheet.draw(ui.painter(), thumb, base);
     let font = FontId::proportional(14.);
-    let full_width = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font.clone(), ink)
-        .size()
-        .x;
+    let text_area = body_rect.with_min_x(thumb.right() + 6.);
     let count = frame_count(ui, a.frames.len());
-    let count_rect = ui.painter().text(
-        body_rect.right_center(),
-        Align2::RIGHT_CENTER,
-        count,
-        FontId::proportional(12.),
-        ink,
-    );
-    let text_pos = thumb.right_center() + egui::vec2(6., 0.);
-    let available = count_rect.left() - text_pos.x - 4.;
-    let visible = if available < full_width {
-        format!("#{base}")
-    } else {
-        label.to_owned()
+    let count_galley = ui
+        .painter()
+        .layout_no_wrap(count.clone(), FontId::proportional(12.), ink);
+    let count_rect = Align2::RIGHT_CENTER.align_size_within_rect(count_galley.size(), text_area);
+    let compact = format!("#{base}");
+    let width = |s: &str| {
+        ui.painter()
+            .layout_no_wrap(s.to_owned(), font.clone(), ink)
+            .size()
+            .x
     };
-    ui.painter()
-        .with_clip_rect(
-            body_rect
-                .with_max_x(count_rect.left() - 3.)
-                .intersect(ui.clip_rect()),
-        )
-        .text(text_pos, Align2::LEFT_CENTER, visible, font, ink);
+    let available = count_rect.left() - 4. - text_area.left();
+    let show_count = width(&compact) <= available;
+    let name_rect = if show_count {
+        ui.painter_at(text_area)
+            .galley(count_rect.min, count_galley, ink);
+        text_area.with_max_x(count_rect.left() - 4.)
+    } else {
+        text_area
+    };
+    let visible = if width(label) <= name_rect.width() {
+        label
+    } else {
+        &compact
+    };
+    if source_controls::single_line_text(ui, name_rect, Align2::LEFT_CENTER, visible, font, ink)
+        || visible != label
+        || !show_count
+    {
+        body.clone().detail_tooltip(format!("{label} · {count}"));
+    }
     body.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, label)
     });

@@ -112,12 +112,12 @@ pub(super) fn show(
     area: Rect,
     sheet: &Sheet,
     state: &mut TileAnimationEditor,
-    a: &mut TileAnimation,
+    a: Option<&mut TileAnimation>,
     editable: bool,
 ) {
     let mut column = child(
         ui,
-        ("animation sequence", a.tileset_uid, a.base_tile_id),
+        ("animation sequence", state.tileset, state.active_base()),
         area,
     );
     let (heading, hover) =
@@ -129,6 +129,7 @@ pub(super) fn show(
         theme::TextRole::SectionTitle.font(),
         theme::ACCENT,
     );
+    let Some(a) = a else { return };
     let count = frame_count(ui, a.frames.len());
     let total: u128 = a.frames.iter().map(|f| u128::from(f.duration_ms)).sum();
     let summary = format!("{count} · {total} ms");
@@ -150,7 +151,7 @@ pub(super) fn show(
             break;
         }
     }
-    hover.on_hover_text(&summary);
+    hover.detail_tooltip(&summary);
     let height = column
         .available_height()
         .min(a.frames.len() as f32 * 46. + 42.)
@@ -209,7 +210,7 @@ pub(super) fn show(
                         ui.id().with(("frame thumbnail", index)),
                         Sense::click_and_drag(),
                     )
-                    .on_hover_text(&label);
+                    .detail_tooltip(&label);
                 picture.widget_info(|| {
                     egui::WidgetInfo::selected(
                         egui::WidgetType::SelectableLabel,
