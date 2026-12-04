@@ -31,6 +31,11 @@ scripts/run examples/original/Typical_TopDown_example.ldtk
 
 [Animated TopDown Willow Lake（柳湾湖）](examples/original/Animated_TopDown_Willow_Lake.ldtk) 是俯视水景示例，图集从提供的 `bJPExY.gif` 拆帧整理而成。在 `Terrain`（F4）选 `Grass` 画草地，选 `Highland` 画高地。相邻高地会连成一片，朝南露出岩壁；切回草地可以削平高地，右键擦除会露出底土。在 `Lake_Water`（F3）选 `Water`，左键画水、右键擦除。编辑器会按相邻水格自动铺出水面、直岸、凸角和凹角。开启「显示 → 预览图块动画」，新画的岸线会随原湖岸一起起伏；高地溪流、瀑布、睡莲与石块也可同时预览。
 
+首页「示例」里还有两张多层视差地图。滚轮放大，按住鼠标中键拖动画布即可观察，不用开启图块动画：
+
+- [俯视视差 · 沉水花园](examples/original/Parallax_TopDown_Sunken_Garden.ldtk)：斜向拖动，观察池底石纹、浮叶和石桥的相对位置。池底和浮叶分别在 X、Y 两轴设置了 55% 和 22% 视差，桥和岸边保持对齐。
+- [横版视差 · 雾谷高架桥](examples/original/Parallax_Platformer_Mist_Viaduct.ldtk)：左右拖动，观察远塔（X 80%）、中景水道（X 45%）和前景平台（0%）。所有层的 Y 视差都是 0%。按 **L → 图层常规设置 → 视差** 可调整各层。
+
 脚本使用 `PATH` 上的 Cargo。首次安装 Rust 可运行 `scripts/bootstrap-rust`，rustup 默认使用当前用户的 `~/.cargo` 和 `~/.rustup`。安装后打开新终端即可在各项目中使用。
 
 Linux 的 X11 运行环境还需要 Vulkan 驱动与 `libxkbcommon-x11`；Ubuntu/Debian 对应运行库为 `libvulkan1`、`libxkbcommon-x11-0`。GUI CI 使用独立 Xvfb 显示和 Mesa lavapipe，实际适配器及硬件验收范围见[GUI/GPU 记录](docs/status/gui-platform-acceptance.md)。

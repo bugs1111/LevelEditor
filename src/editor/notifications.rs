@@ -735,12 +735,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bundled_animation_tutorials_switch_language_without_reopening_the_project() {
+    fn bundled_sample_tutorials_switch_language_without_reopening_the_project() {
         let ctx = egui::Context::default();
         theme::configure(&ctx);
         let mut app = EditorApp::empty();
         for (file, english, chinese) in [
             ("Animated_TopDown_Willow_Lake", "Willow Lake", "柳湾湖"),
+            (
+                "Parallax_Platformer_Mist_Viaduct",
+                "Mist Viaduct · horizontal parallax",
+                "雾谷高架桥 · 横向视差",
+            ),
+            (
+                "Parallax_TopDown_Sunken_Garden",
+                "Sunken Garden · two-axis parallax",
+                "沉水花园 · 双轴视差",
+            ),
             (
                 "Animated_Tiles_Molten_Spring",
                 "Save a copy of the example, then try these four steps.",
