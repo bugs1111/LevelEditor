@@ -12,17 +12,34 @@ pub(in crate::app) fn single_line_text(
     font: FontId,
     color: Color32,
 ) -> bool {
-    let label = egui::WidgetText::from(RichText::new(text).font(font).color(color));
-    let galley = label.into_galley(
-        ui,
-        Some(egui::TextWrapMode::Truncate),
-        rect.width().max(0.),
-        egui::TextStyle::Body,
-    );
+    let galley = single_line_galley(ui, rect.width(), text, font, color);
     let elided = galley.elided;
     let pos = align.align_size_within_rect(galley.size(), rect).min;
     ui.painter_at(rect).galley(pos, galley, color);
     elided
+}
+
+pub(in crate::app) fn single_line_galley(
+    ui: &egui::Ui,
+    width: f32,
+    text: &str,
+    font: FontId,
+    color: Color32,
+) -> std::sync::Arc<egui::Galley> {
+    truncated_galley(ui, width, RichText::new(text).font(font).color(color))
+}
+
+pub(in crate::app) fn truncated_galley(
+    ui: &egui::Ui,
+    width: f32,
+    text: impl Into<egui::WidgetText>,
+) -> std::sync::Arc<egui::Galley> {
+    text.into().into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        width.max(0.),
+        egui::TextStyle::Body,
+    )
 }
 
 /// Reveal the original project text only when the visible label is shortened.
@@ -30,12 +47,7 @@ pub(in crate::app) fn truncated_label(
     ui: &mut egui::Ui,
     text: impl Into<egui::WidgetText>,
 ) -> egui::Response {
-    let galley = text.into().into_galley(
-        ui,
-        Some(egui::TextWrapMode::Truncate),
-        ui.available_width(),
-        egui::TextStyle::Body,
-    );
+    let galley = truncated_galley(ui, ui.available_width(), text);
     let response = ui.add(egui::Label::new(galley.clone()).show_tooltip_when_elided(false));
     if galley.elided {
         response.detail_tooltip(galley.text())
@@ -68,6 +80,12 @@ pub(in crate::app) fn form_text_box(value: &mut dyn egui::TextBuffer) -> egui::T
         .font(theme::TextRole::FormValue.font())
         .margin(egui::Margin::symmetric(FORM_TEXT_INSET, 2))
         .vertical_align(egui::Align::Center)
+}
+
+pub(in crate::app) fn form_text_area(value: &mut dyn egui::TextBuffer) -> egui::TextEdit<'_> {
+    egui::TextEdit::multiline(value)
+        .font(theme::TextRole::FormValue.font())
+        .margin(egui::Margin::same(FORM_TEXT_INSET))
 }
 
 pub(in crate::app) fn edit_text(
@@ -242,16 +260,14 @@ pub(in crate::app) fn number_input_sized(
             immediate = Some(draft.clone());
         }
         let text = preview.as_mut().unwrap_or(draft);
-        let mut edit = egui::TextEdit::singleline(text)
+        let mut edit = form_text_box(text)
             .id(id)
-            .font(theme::TextRole::FormValue.font())
-            .vertical_align(egui::Align::Center)
             .margin(egui::Margin {
-                left: 8,
+                left: FORM_TEXT_INSET,
                 right: if percent || slider && ui.is_enabled() {
                     22
                 } else {
-                    8
+                    FORM_TEXT_INSET
                 },
                 top: 0,
                 bottom: 0,
@@ -351,23 +367,54 @@ pub(in crate::app) fn number_input_sized(
     }
 }
 
-pub(in crate::app) fn palette_columns_menu(button: &egui::Response) -> Option<usize> {
-    columns_menu(button, None)
+pub(in crate::app) fn disclosure_icon(open: bool) -> egui::Image<'static> {
+    egui::Image::new(if open {
+        egui::include_image!("../../assets/icons/expanded.svg")
+    } else {
+        egui::include_image!("../../assets/icons/collapsed.svg")
+    })
+}
+
+pub(in crate::app) fn columns_icon(columns: usize) -> egui::Image<'static> {
+    egui::Image::new(if columns == 1 {
+        egui::include_image!("../../assets/icons/listView.svg")
+    } else {
+        egui::include_image!("../../assets/icons/gridView.svg")
+    })
+}
+
+pub(in crate::app) fn palette_columns_menu(
+    button: &egui::Response,
+    current: usize,
+) -> Option<usize> {
+    columns_menu(button, current, None)
 }
 
 pub(in crate::app) fn select_picker_columns_menu(
     button: &egui::Response,
+    current: usize,
     id: egui::Id,
 ) -> Option<usize> {
-    columns_menu(button, Some(id))
+    columns_menu(button, current, Some(id))
 }
 
-fn columns_menu(button: &egui::Response, picker_id: Option<egui::Id>) -> Option<usize> {
+fn columns_menu(
+    button: &egui::Response,
+    current: usize,
+    picker_id: Option<egui::Id>,
+) -> Option<usize> {
     let popup = egui::Popup::menu(button);
     let popup = match picker_id {
         Some(id) => popup.id(id),
         None => popup,
     };
+    let help = locale::tr_ctx(&button.ctx, "Choose list or grid view");
+    button.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, button.enabled(), help)
+    });
+    if !popup.is_open() && !button.clicked() {
+        button.clone().action_tooltip(help);
+    }
     popup
         .frame(
             egui::Frame::new()
@@ -407,17 +454,27 @@ fn columns_menu(button: &egui::Response, picker_id: Option<egui::Id>) -> Option<
                     ),
                 };
                 response.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label)
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::SelectableLabel,
+                        response.enabled(),
+                        columns == current,
+                        &label,
+                    )
                 });
                 if response.hovered() || response.has_focus() {
                     ui.painter().rect_filled(rect, 0., theme::MEDIUM);
                 }
-                let icon = if columns == 1 {
-                    egui::include_image!("../../assets/icons/listView.svg")
-                } else {
-                    egui::include_image!("../../assets/icons/gridView.svg")
-                };
-                egui::Image::new(icon)
+                if columns == current {
+                    paint_checkmark(
+                        ui.painter(),
+                        Rect::from_center_size(
+                            rect.left_center() + egui::vec2(12., 0.),
+                            Vec2::splat(16.),
+                        ),
+                        theme::ACCENT,
+                    );
+                }
+                columns_icon(columns)
                     .tint(Color32::from_gray(180))
                     .paint_at(
                         ui,
@@ -622,23 +679,6 @@ pub(in crate::app) fn form_heading_line(ui: &mut egui::Ui, name: &str) {
     );
 }
 
-pub(in crate::app) fn form_row<R>(
-    ui: &mut egui::Ui,
-    label: &str,
-    key: &str,
-    label_width: f32,
-    body: impl FnOnce(&mut egui::Ui) -> R,
-) -> R {
-    form_row_inner(
-        ui,
-        label,
-        key,
-        egui::vec2(label_width, 30.),
-        FormLabel::SingleLine,
-        body,
-    )
-}
-
 pub(in crate::app) fn form_row_left_wrapped<R>(
     ui: &mut egui::Ui,
     label: &str,
@@ -649,31 +689,39 @@ pub(in crate::app) fn form_row_left_wrapped<R>(
     form_row_inner(
         ui,
         label,
-        key,
+        Some(key),
         egui::vec2(width, 30.),
         FormLabel::LeftWrapped,
         body,
     )
 }
 
-pub(in crate::app) fn form_row_wrapped<R>(
+/// Standard two-column property row. Pass no help key for a plain caption.
+pub(in crate::app) fn form_row<'a, R>(
     ui: &mut egui::Ui,
-    label: &str,
-    key: &str,
+    label: &'a str,
+    key: impl Into<Option<&'a str>>,
     label_width: f32,
     body: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
-    form_row_wrapped_sized(ui, label, key, egui::vec2(label_width, 30.), body)
+    form_row_inner(
+        ui,
+        label,
+        key.into(),
+        egui::vec2(label_width, 30.),
+        FormLabel::Wrapped,
+        body,
+    )
 }
 
-pub(in crate::app) fn form_row_wrapped_sized<R>(
+pub(in crate::app) fn form_row_sized<R>(
     ui: &mut egui::Ui,
     label: &str,
     key: &str,
     label_size: Vec2,
     body: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
-    form_row_inner(ui, label, key, label_size, FormLabel::Wrapped, body)
+    form_row_inner(ui, label, Some(key), label_size, FormLabel::Wrapped, body)
 }
 
 pub(in crate::app) fn form_grid_row<R>(
@@ -683,12 +731,11 @@ pub(in crate::app) fn form_grid_row<R>(
     size: Vec2,
     body: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
-    form_row_inner(ui, label, key, size, FormLabel::Grid, body)
+    form_row_inner(ui, label, Some(key), size, FormLabel::Grid, body)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FormLabel {
-    SingleLine,
     Wrapped,
     Grid,
     LeftAligned,
@@ -698,7 +745,7 @@ enum FormLabel {
 fn form_row_inner<R>(
     ui: &mut egui::Ui,
     label: &str,
-    key: &str,
+    key: Option<&str>,
     label_size: Vec2,
     layout: FormLabel,
     body: impl FnOnce(&mut egui::Ui) -> R,
@@ -708,15 +755,24 @@ fn form_row_inner<R>(
         if layout == FormLabel::Wrapped {
             ui.spacing_mut().interact_size.y = label_size.y;
         }
-        let (highlighted, height) = property_label_layout(ui, label, key, label_size, layout);
-        let background = highlighted.then(|| ui.painter().add(egui::Shape::Noop));
+        let caption = FormCaption::new(ui, label, key, label_size, layout);
+        let (id, mut label_rect) = ui.allocate_space(caption.size);
+        let background = caption.info.map(|_| ui.painter().add(egui::Shape::Noop));
         let width = ui.available_width();
         let value = ui.allocate_ui_with_layout(
-            egui::vec2(width, height),
+            egui::vec2(width, caption.size.y),
             egui::Layout::left_to_right(egui::Align::Center),
             body,
         );
-        if let Some(background) = background {
+        // Grid labels follow the first line of compound controls such as world coordinates.
+        if layout != FormLabel::Grid {
+            label_rect.min.y = label_rect.top().min(value.response.rect.top());
+            label_rect.max.y = label_rect.bottom().max(value.response.rect.bottom());
+        }
+        let response = ui.interact(label_rect, id, Sense::hover());
+        if caption.paint(ui, response)
+            && let Some(background) = background
+        {
             let rect = Rect::from_min_size(
                 value.response.rect.min,
                 egui::vec2(width, value.response.rect.height()),
@@ -763,39 +819,23 @@ fn help_text(key: &str, label: &str) -> Option<&'static str> {
 }
 pub(in crate::app) const FORM_COLUMN_GAP: f32 = 8.;
 pub(in crate::app) const PROPERTY_LABEL_WIDTH: f32 = 124.;
-pub(in crate::app) fn property_label(ui: &mut egui::Ui, label: &str, key: &str) {
-    property_label_with_width(ui, label, key, PROPERTY_LABEL_WIDTH);
-}
 pub(in crate::app) fn property_label_left_aligned(
     ui: &mut egui::Ui,
     label: &str,
     key: &str,
     width: f32,
 ) {
-    property_label_layout(
+    FormCaption::new(
         ui,
         label,
-        key,
+        Some(key),
         egui::vec2(width, 24.),
         FormLabel::LeftAligned,
-    );
-}
-pub(in crate::app) fn property_label_with_width(
-    ui: &mut egui::Ui,
-    label: &str,
-    key: &str,
-    label_width: f32,
-) {
-    property_label_layout(
-        ui,
-        label,
-        key,
-        egui::vec2(label_width, 30.),
-        FormLabel::Wrapped,
-    );
+    )
+    .show(ui);
 }
 pub(in crate::app) fn property_label_intrinsic_width(ui: &egui::Ui, label: &str, key: &str) -> f32 {
-    let (_, reserve) = property_label_help(label, key);
+    let (_, reserve) = property_label_help(label, Some(key));
     ui.painter()
         .layout_no_wrap(
             locale::tr(ui, label).to_owned(),
@@ -807,123 +847,145 @@ pub(in crate::app) fn property_label_intrinsic_width(ui: &egui::Ui, label: &str,
         + reserve
 }
 
-fn property_label_help(label: &str, key: &str) -> (Option<&'static str>, f32) {
-    let info = HELP["__info__"][key]
-        .as_str()
-        .or_else(|| HELP["__info__"][label].as_str());
+fn property_label_help(label: &str, key: Option<&str>) -> (Option<&'static str>, f32) {
+    let info = key.and_then(|key| {
+        HELP["__info__"][key]
+            .as_str()
+            .or_else(|| HELP["__info__"][label].as_str())
+    });
     (info, if info.is_some() { 32. } else { 8. })
 }
 
-fn property_label_layout(
-    ui: &mut egui::Ui,
-    label: &str,
-    key: &str,
-    label_size: Vec2,
+struct FormCaption<'a> {
+    label: &'a str,
+    key: Option<&'a str>,
     layout: FormLabel,
-) -> (bool, f32) {
-    let wrap = matches!(
-        layout,
-        FormLabel::Wrapped | FormLabel::Grid | FormLabel::LeftWrapped
-    );
-    let grid = layout == FormLabel::Grid;
-    let left_aligned = matches!(layout, FormLabel::LeftAligned | FormLabel::LeftWrapped);
-    let (info, reserve) = property_label_help(label, key);
-    let width = ui.available_width().min(label_size.x);
-    let text_width = (width - reserve).max(0.);
-    let font = theme::TextRole::PropertyLabel.font();
-    let color = if left_aligned {
-        Color32::WHITE
-    } else {
-        ui.visuals().text_color()
-    };
-    // CSS dt labels wrap at spaces, without splitting an individual word.
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    let displayed = locale::tr(ui, label);
-    for word in displayed.split_whitespace() {
-        let candidate = if line.is_empty() {
-            word.to_owned()
+    info: Option<&'static str>,
+    reserve: f32,
+    galley: std::sync::Arc<egui::Galley>,
+    size: Vec2,
+}
+
+impl<'a> FormCaption<'a> {
+    fn new(
+        ui: &egui::Ui,
+        label: &'a str,
+        key: Option<&'a str>,
+        label_size: Vec2,
+        layout: FormLabel,
+    ) -> Self {
+        let wrap = matches!(
+            layout,
+            FormLabel::Wrapped | FormLabel::Grid | FormLabel::LeftWrapped
+        );
+        let grid = layout == FormLabel::Grid;
+        let left_aligned = matches!(layout, FormLabel::LeftAligned | FormLabel::LeftWrapped);
+        let (info, reserve) = property_label_help(label, key);
+        let width = ui.available_width().min(label_size.x);
+        let text_width = (width - reserve).max(0.);
+        let font = theme::TextRole::PropertyLabel.font();
+        let color = if left_aligned {
+            Color32::WHITE
         } else {
-            format!("{line} {word}")
+            ui.visuals().text_color()
         };
-        if wrap
-            && !line.is_empty()
-            && ui
-                .painter()
-                .layout_no_wrap(candidate.clone(), font.clone(), color)
-                .size()
-                .x
-                > text_width
-        {
-            lines.push(line);
-            line = word.to_owned();
-        } else {
-            line = candidate;
-        }
-    }
-    lines.push(line);
-    let galley = if grid || layout == FormLabel::Wrapped {
-        let (text, max_width) = if displayed != label {
-            (displayed.to_owned(), text_width)
-        } else {
-            (lines.join("\n"), f32::INFINITY)
-        };
-        let mut job = egui::text::LayoutJob::simple(text, font, color, max_width);
-        job.halign = egui::Align::RIGHT;
+        let displayed = locale::tr(ui, label);
+        let mut job =
+            egui::text::LayoutJob::simple(displayed.to_owned(), font.clone(), color, f32::INFINITY);
         if grid {
             job.sections[0].format.line_height = Some(15.);
         }
-        ui.painter().layout_job(job)
-    } else if wrap && displayed != label {
-        ui.painter()
-            .layout(displayed.to_owned(), font, color, text_width)
-    } else {
-        ui.painter().layout_no_wrap(lines.join("\n"), font, color)
-    };
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(
-            width,
-            (galley.size().y + if grid { 4. } else { 0. }).max(label_size.y),
-        ),
-        Sense::hover(),
-    );
-    let right = rect.right() - reserve;
-    let position = if layout == FormLabel::LeftWrapped {
-        rect.left_center() - egui::vec2(0., galley.size().y * 0.5)
-    } else if left_aligned {
-        rect.left_top() + egui::vec2(0., 1.)
-    } else {
-        egui::pos2(
-            right - galley.rect.right(),
-            rect.center().y - galley.size().y * 0.5,
-        )
-    };
-    let highlighted = if let Some(help) = info {
-        let badge = Rect::from_center_size(
-            egui::pos2(rect.right() - 12., rect.center().y),
-            egui::vec2(24., 16.),
-        );
-        let mut child = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(badge)
-                .layout(egui::Layout::left_to_right(egui::Align::Center)),
-        );
-        help_badge(&mut child, help, key == "simplifiedExport").hovered()
-    } else {
-        if let Some(help) = help_text(key, label) {
-            help_tooltip(response, help, false);
+        let single_line = ui.painter().layout_job(job.clone());
+        let galley = if wrap && single_line.size().x > text_width {
+            // Keep whole English words together; CJK labels can break between characters.
+            job.wrap.max_width = if displayed.is_ascii() {
+                displayed
+                    .split_whitespace()
+                    .map(|word| {
+                        ui.painter()
+                            .layout_no_wrap(word.to_owned(), font.clone(), color)
+                            .size()
+                            .x
+                    })
+                    .fold(text_width, f32::max)
+            } else {
+                text_width
+            };
+            if !left_aligned {
+                job.halign = egui::Align::RIGHT;
+            }
+            ui.painter().layout_job(job)
+        } else {
+            single_line
+        };
+        let height = (galley.size().y + if grid { 4. } else { 0. }).max(label_size.y);
+        Self {
+            label,
+            key,
+            layout,
+            info,
+            reserve,
+            galley,
+            size: egui::vec2(width, height),
         }
-        false
-    };
-    let painter = ui.painter().with_clip_rect(
-        Rect::from_min_max(rect.min, egui::pos2(right, rect.bottom())).intersect(ui.clip_rect()),
-    );
-    if highlighted && !left_aligned {
-        painter.galley_with_override_text_color(position, galley, HELP_TEXT);
-    } else {
-        painter.galley(position, galley, color);
     }
-    (highlighted, rect.height())
+
+    fn show(self, ui: &mut egui::Ui) {
+        let (_, response) = ui.allocate_exact_size(self.size, Sense::hover());
+        self.paint(ui, response);
+    }
+
+    fn paint(self, ui: &mut egui::Ui, response: egui::Response) -> bool {
+        let Self {
+            label,
+            key,
+            layout,
+            info,
+            reserve,
+            galley,
+            ..
+        } = self;
+        let rect = response.rect;
+        let right = rect.right() - reserve;
+        let left_aligned = matches!(layout, FormLabel::LeftAligned | FormLabel::LeftWrapped);
+        let position = if layout == FormLabel::LeftWrapped {
+            rect.left_center() - egui::vec2(0., galley.size().y * 0.5)
+        } else if left_aligned {
+            rect.left_top() + egui::vec2(0., 1.)
+        } else {
+            egui::pos2(
+                right - galley.rect.right(),
+                rect.center().y - galley.size().y * 0.5,
+            )
+        };
+        let highlighted = if let Some(help) = info {
+            let badge = Rect::from_center_size(
+                egui::pos2(rect.right() - 12., rect.center().y),
+                egui::vec2(24., 16.),
+            );
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(badge)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
+            help_badge(&mut child, help, key == Some("simplifiedExport")).hovered()
+        } else {
+            if let Some(help) = key.and_then(|key| help_text(key, label)) {
+                help_tooltip(response, help, false);
+            }
+            false
+        };
+        let painter = ui.painter().with_clip_rect(
+            Rect::from_min_max(rect.min, egui::pos2(right, rect.bottom()))
+                .intersect(ui.clip_rect()),
+        );
+        if highlighted && !left_aligned {
+            painter.galley_with_override_text_color(position, galley, HELP_TEXT);
+        } else {
+            painter.galley(position, galley, ui.visuals().text_color());
+        }
+        highlighted
+    }
 }
 
 pub(in crate::app) fn help_tooltip(
@@ -1079,6 +1141,17 @@ pub(in crate::app) fn context_menu_item(ui: &mut egui::Ui, label: &str) -> egui:
 
 pub(super) const FORM_OPTION_HIGHLIGHT: Color32 = Color32::from_rgb(30, 144, 255);
 
+fn select_chevron(ui: &egui::Ui, center: egui::Pos2, color: Color32) {
+    ui.painter().add(egui::Shape::line(
+        vec![
+            center + egui::vec2(-3., -1.5),
+            center + egui::vec2(0., 1.5),
+            center + egui::vec2(3., -1.5),
+        ],
+        Stroke::new(1.5_f32, color),
+    ));
+}
+
 pub(in crate::app) fn form_combo(salt: impl std::hash::Hash) -> egui::ComboBox {
     egui::ComboBox::from_id_salt(salt).popup_style(egui::style::StyleModifier::new(|style| {
         style.spacing.menu_margin = egui::Margin::ZERO;
@@ -1104,11 +1177,16 @@ pub(in crate::app) fn form_combo(salt: impl std::hash::Hash) -> egui::ComboBox {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum FormSelectAppearance {
     Normal,
+    Guided(&'static str),
     Unassigned,
     Required,
 }
 
-fn select_navigation(ui: &egui::Ui, home_and_end: bool) -> Vec<Key> {
+pub(in crate::app) fn select_navigation(
+    ui: &egui::Ui,
+    searchable: bool,
+    extra_key: impl Fn(Key) -> bool,
+) -> Vec<Key> {
     ui.input_mut(|input| {
         let mut keys = Vec::new();
         input.events.retain(|event| {
@@ -1121,9 +1199,14 @@ fn select_navigation(ui: &egui::Ui, home_and_end: bool) -> Vec<Key> {
             else {
                 return true;
             };
-            if modifiers.matches_logically(egui::Modifiers::NONE)
-                && (matches!(key, Key::ArrowUp | Key::ArrowDown | Key::Enter)
-                    || home_and_end && matches!(key, Key::Home | Key::End))
+            let modifiers_match = match key {
+                Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown if searchable => {
+                    modifiers.is_none()
+                }
+                _ => modifiers.matches_logically(egui::Modifiers::NONE),
+            };
+            if modifiers_match
+                && (matches!(key, Key::ArrowUp | Key::ArrowDown | Key::Enter) || extra_key(*key))
             {
                 keys.push(*key);
                 false
@@ -1132,6 +1215,17 @@ fn select_navigation(ui: &egui::Ui, home_and_end: bool) -> Vec<Key> {
             }
         });
         keys
+    })
+}
+
+fn tab_leaves_select(ctx: &egui::Context) -> bool {
+    ctx.input(|input| {
+        input.events.iter().any(|event| {
+            matches!(event,
+                egui::Event::Key { key: Key::Tab, pressed: true, modifiers, .. }
+                if *modifiers == egui::Modifiers::NONE || *modifiers == egui::Modifiers::SHIFT
+            )
+        })
     })
 }
 
@@ -1149,12 +1243,68 @@ fn select_highlight(keys: &[Key], mut index: usize, last: usize) -> (usize, bool
     (index, false)
 }
 
-/// Each option can introduce a heading before its selectable row.
-pub(in crate::app) fn form_select(
+/// Show translated labels for fixed project values, returning the stored key on change.
+pub(in crate::app) fn form_choice<'key, 'label>(
     ui: &mut egui::Ui,
     salt: impl std::hash::Hash + Copy,
     height: f32,
-    options: &[(&str, Option<&str>)],
+    current: &str,
+    mut choices: impl Iterator<Item = (&'key str, &'label str)> + Clone,
+) -> Option<&'key str> {
+    let index = choices.clone().position(|(key, _)| key == current);
+    let rows: Vec<_> = choices
+        .clone()
+        .map(|(_, label)| (locale::tr(ui, label), None))
+        .collect();
+    let title = index.map_or(current, |index| rows[index].0);
+    let picked = form_select(
+        ui,
+        salt,
+        height,
+        &rows,
+        index,
+        title,
+        FormSelectAppearance::Normal,
+    )?;
+    choices
+        .nth(picked)
+        .map(|(key, _)| key)
+        .filter(|&key| key != current)
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::app) struct FormSelectOption<'a> {
+    pub(super) label: &'a str,
+    pub(super) heading: Option<&'a str>,
+    pub(super) enabled: bool,
+}
+
+impl<'a> From<(&'a str, Option<&'a str>)> for FormSelectOption<'a> {
+    fn from((label, heading): (&'a str, Option<&'a str>)) -> Self {
+        Self {
+            label,
+            heading,
+            enabled: true,
+        }
+    }
+}
+
+impl<'a> From<(&'a str, bool)> for FormSelectOption<'a> {
+    fn from((label, enabled): (&'a str, bool)) -> Self {
+        Self {
+            label,
+            heading: None,
+            enabled,
+        }
+    }
+}
+
+/// Options can introduce group headings or remain visible while unavailable.
+pub(in crate::app) fn form_select<'a>(
+    ui: &mut egui::Ui,
+    salt: impl std::hash::Hash + Copy,
+    height: f32,
+    options: &[impl Copy + Into<FormSelectOption<'a>>],
     current: Option<usize>,
     name: &str,
     appearance: FormSelectAppearance,
@@ -1163,20 +1313,30 @@ pub(in crate::app) fn form_select(
     let mut selected = None;
     let highlighted_id = id.with("highlighted");
     let open = egui::ComboBox::is_open(ui.ctx(), id);
-    let mut highlighted = current.unwrap_or(0);
+    let rows = || options.iter().copied().map(Into::<FormSelectOption>::into);
+    let mut highlighted = current;
     let mut keyboard_moved = false;
-    if open {
-        highlighted = ui
-            .data(|data| data.get_temp(highlighted_id))
-            .unwrap_or(highlighted);
-        let last = options.len().saturating_sub(1);
-        let keys = select_navigation(ui, true);
-        let (next, enter) = select_highlight(&keys, highlighted.min(last), last);
-        highlighted = next;
-        keyboard_moved = keys.first().is_some_and(|key| *key != Key::Enter);
-        if enter {
-            selected = options.get(highlighted).map(|_| highlighted);
-            egui::Popup::close_all(ui.ctx());
+    if open && tab_leaves_select(ui.ctx()) {
+        egui::Popup::close_all(ui.ctx());
+    } else if open {
+        highlighted = ui.data(|data| data.get_temp(highlighted_id)).or(current);
+        let keys = select_navigation(ui, false, |key| matches!(key, Key::Home | Key::End));
+        if !keys.is_empty() {
+            let enabled: Vec<_> = rows()
+                .enumerate()
+                .filter_map(|(i, option)| option.enabled.then_some(i))
+                .collect();
+            let index = enabled
+                .iter()
+                .position(|&i| Some(i) == highlighted)
+                .unwrap_or(0);
+            let (next, enter) = select_highlight(&keys, index, enabled.len().saturating_sub(1));
+            highlighted = enabled.get(next).copied();
+            keyboard_moved = keys[0] != Key::Enter;
+            if enter && highlighted.is_some() {
+                selected = highlighted;
+                egui::Popup::close_all(ui.ctx());
+            }
         }
     }
     let previous_style = ui.style().clone();
@@ -1184,7 +1344,10 @@ pub(in crate::app) fn form_select(
     let text_height = ui.fonts_mut(|fonts| fonts.row_height(&font));
     let spacing = ui.spacing_mut();
     spacing.interact_size.y = height;
-    spacing.button_padding = egui::vec2(9., (height - text_height.max(spacing.icon_width)) * 0.5);
+    let padding_y = ((height - text_height.max(spacing.icon_width)) * 0.5)
+        .floor()
+        .max(0.);
+    spacing.button_padding = egui::vec2(f32::from(FORM_TEXT_INSET), padding_y);
     let inactive = !open && !ui.memory(|memory| memory.has_focus(id));
     let invalid = inactive && appearance == FormSelectAppearance::Required;
     let striped = inactive && appearance == FormSelectAppearance::Unassigned;
@@ -1202,7 +1365,7 @@ pub(in crate::app) fn form_select(
     }
     let widgets = &mut ui.visuals_mut().widgets;
     for (style, border) in [
-        (&mut widgets.inactive, Color32::from_rgb(115, 127, 157)),
+        (&mut widgets.inactive, theme::GROUP_BAR),
         (&mut widgets.hovered, Color32::WHITE),
         (&mut widgets.active, Color32::WHITE),
         (&mut widgets.open, Color32::WHITE),
@@ -1227,34 +1390,28 @@ pub(in crate::app) fn form_select(
         style.corner_radius = 3.into();
     }
     const ROW_HEIGHT: f32 = 17.;
-    let rows = options.len()
-        + options
-            .iter()
-            .filter(|(_, heading)| heading.is_some())
-            .count();
+    let row_count = options.len() + rows().filter(|option| option.heading.is_some()).count();
     let screen = ui.ctx().content_rect();
+    let field_width = ui.available_width();
+    let max_menu_width = field_width
+        .max(ui.spacing().menu_width)
+        .min((ui.clip_rect().intersect(screen).width() - 2.).max(0.));
     let anchor = ui.next_widget_position().y;
     let available = (anchor - screen.top()).max(screen.bottom() - anchor - height) - 2.;
-    let popup_height = (rows as f32 * ROW_HEIGHT).clamp(ROW_HEIGHT, available.max(ROW_HEIGHT));
-    form_combo(salt)
-        .width(ui.available_width())
+    let popup_height = (row_count as f32 * ROW_HEIGHT).clamp(ROW_HEIGHT, available.max(ROW_HEIGHT));
+    let menu = form_combo(salt)
+        .width(field_width)
         .height(popup_height)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .truncate()
-        .icon(|ui, rect, visuals, _| {
-            let center = rect.center();
-            ui.painter().add(egui::Shape::line(
-                vec![
-                    center + egui::vec2(-3., -1.5),
-                    center + egui::vec2(0., 1.5),
-                    center + egui::vec2(3., -1.5),
-                ],
-                Stroke::new(1.5_f32, visuals.text_color()),
-            ));
-        })
+        .icon(|ui, rect, visuals, _| select_chevron(ui, rect.center(), visuals.text_color()))
         .selected_text(RichText::new(name).font(font.clone()))
         .show_ui(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.;
+            let highlighted_row = highlighted.and_then(|i| options.get(i)).copied();
+            if !highlighted_row.is_some_and(|row| row.into().enabled) {
+                highlighted = rows().position(|row| row.enabled);
+            }
             let start = ui.next_widget_position();
             if let Some(pointer) = ui.input(|input| {
                 input
@@ -1266,63 +1423,67 @@ pub(in crate::app) fn form_select(
             {
                 let row = ((pointer.y - start.y) / ROW_HEIGHT) as usize;
                 let mut position = 0;
-                if let Some(index) = options.iter().position(|(_, heading)| {
-                    position += 1 + usize::from(heading.is_some());
-                    position - 1 == row
+                if let Some(index) = rows().position(|option| {
+                    position += 1 + usize::from(option.heading.is_some());
+                    position - 1 == row && option.enabled
                 }) {
-                    highlighted = index;
+                    highlighted = Some(index);
                 }
             }
-            // Size the open menu to its labels independently of the closed field.
             let mut width = ui.available_width();
+            let mut caption = |text: &str, left: f32, font: FontId| {
+                let galley = single_line_galley(
+                    ui,
+                    max_menu_width - left - 9.,
+                    text,
+                    font,
+                    Color32::PLACEHOLDER,
+                );
+                width = width.max(left + galley.size().x + 9.);
+                galley
+            };
             let mut indent = 9.;
-            let rows: Vec<_> = options
-                .iter()
-                .map(|&(name, heading)| {
-                    let heading = heading.map(|text| {
+            let rows: Vec<_> = rows()
+                .map(|option| {
+                    let heading = option.heading.map(|text| {
                         indent = 30.;
-                        let font = theme::TextRole::OptionTitle.font();
-                        let galley =
-                            ui.painter()
-                                .layout_no_wrap(text.to_owned(), font, Color32::WHITE);
-                        width = width.max(11. + galley.size().x + 9.);
-                        galley
+                        caption(text, 11., theme::TextRole::OptionTitle.font())
                     });
-                    let label = ui.painter().layout_no_wrap(
-                        name.to_owned(),
-                        font.clone(),
-                        Color32::PLACEHOLDER,
-                    );
-                    width = width.max(indent + label.size().x + 9.);
-                    (name, heading, label, indent)
+                    let label = caption(option.label, indent, font.clone());
+                    (option, heading, label, indent)
                 })
                 .collect();
-            ui.set_min_width(width.min(screen.width() - 2.));
-            for (index, (name, heading, label, indent)) in rows.into_iter().enumerate() {
+            ui.set_min_width(width.min(max_menu_width));
+            for (index, (option, heading, label, indent)) in rows.into_iter().enumerate() {
                 if let Some(heading) = heading {
-                    let (rect, _) = ui.allocate_exact_size(
+                    let (rect, response) = ui.allocate_exact_size(
                         egui::vec2(ui.available_width(), ROW_HEIGHT),
                         Sense::hover(),
                     );
-                    ui.painter()
-                        .with_clip_rect(rect.intersect(ui.clip_rect()))
-                        .galley(
-                            rect.left_center() + egui::vec2(11., -heading.size().y * 0.5),
-                            heading,
-                            Color32::WHITE,
-                        );
+                    if heading.elided {
+                        response.detail_tooltip(heading.text());
+                    }
+                    ui.painter_at(rect).galley(
+                        rect.left_center() + egui::vec2(11., -heading.size().y * 0.5),
+                        heading,
+                        Color32::WHITE,
+                    );
                 }
                 let (rect, response) = ui.allocate_exact_size(
                     egui::vec2(ui.available_width(), ROW_HEIGHT),
-                    Sense::click(),
+                    if option.enabled {
+                        Sense::click()
+                    } else {
+                        Sense::hover()
+                    },
                 );
-                let active = index == highlighted;
+                let active = option.enabled && Some(index) == highlighted;
                 response.widget_info(|| {
                     egui::WidgetInfo::selected(
                         egui::WidgetType::SelectableLabel,
-                        ui.is_enabled(),
+                        option.enabled && ui.is_enabled(),
                         active,
-                        name,
+                        option.label,
                     )
                 });
                 let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
@@ -1332,25 +1493,66 @@ pub(in crate::app) fn form_select(
                         response.scroll_to_me(None);
                     }
                 }
-                let truncated = indent + label.size().x > rect.width();
+                let truncated = label.elided;
                 painter.galley(
                     rect.left_center() + egui::vec2(indent, -label.size().y * 0.5),
                     label,
-                    if active {
+                    if !option.enabled {
+                        theme::TEXT
+                    } else if active {
                         Color32::WHITE
                     } else {
                         theme::ACCENT
                     },
                 );
-                if response.clicked() {
+                if option.enabled && response.clicked() {
                     selected = Some(index);
                     ui.close();
                 } else if truncated {
-                    response.detail_tooltip(name);
+                    response.detail_tooltip(option.label);
                 }
             }
-            ui.data_mut(|data| data.insert_temp(highlighted_id, highlighted));
+            if let Some(index) = highlighted {
+                ui.data_mut(|data| data.insert_temp(highlighted_id, index));
+            }
         });
+    if !open && menu.inner.is_some() {
+        menu.response.request_focus();
+    }
+    if menu.response.has_focus() {
+        let menu_open = egui::ComboBox::is_open(ui.ctx(), id);
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                id,
+                egui::EventFilter {
+                    vertical_arrows: menu_open,
+                    escape: menu_open,
+                    ..Default::default()
+                },
+            );
+        });
+    }
+    if menu.inner.is_none() && menu.response.hovered() {
+        let spacing = ui.spacing();
+        let text_width = menu.response.rect.width()
+            - 2. * spacing.button_padding.x
+            - spacing.icon_width
+            - spacing.icon_spacing;
+        let title = ui
+            .painter()
+            .layout_no_wrap(name.to_owned(), font, Color32::PLACEHOLDER);
+        let clipped = title.size().x > text_width;
+        if let FormSelectAppearance::Guided(help) = appearance {
+            let help = locale::tr(ui, help);
+            if clipped {
+                menu.response.detail_tooltip(format!("{name}\n{help}"));
+            } else {
+                menu.response.action_tooltip(help);
+            }
+        } else if clipped {
+            menu.response.detail_tooltip(name);
+        }
+    }
     ui.set_style(previous_style);
     selected
 }
@@ -1481,70 +1683,145 @@ pub(in crate::app) fn select_popup(
     response: &egui::Response,
     id: egui::Id,
     selected: usize,
-    options: &[(&str, Color32)],
+    options: &[(impl AsRef<str>, Color32)],
 ) -> Option<usize> {
-    select_popup_contents(response, id, selected, options, false).map(|(index, _)| index)
+    select_popup_with_max_width(
+        response,
+        id,
+        selected,
+        options,
+        response.ctx.content_rect().width(),
+    )
 }
 
-pub(in crate::app) fn searchable_select_button(
-    ui: &mut egui::Ui,
-    width: f32,
+pub(in crate::app) fn select_popup_with_max_width(
+    response: &egui::Response,
+    id: egui::Id,
+    selected: usize,
+    options: &[(impl AsRef<str>, Color32)],
+    max_width: f32,
+) -> Option<usize> {
+    select_popup_contents(
+        response,
+        id,
+        selected,
+        options,
+        |(name, color)| (name.as_ref(), *color, None),
+        false,
+        max_width,
+    )
+    .map(|(index, _)| index)
+}
+
+pub(in crate::app) fn paint_select_button(
+    ui: &egui::Ui,
+    rect: Rect,
+    response: &egui::Response,
+    open: bool,
     title: &str,
-) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 30.), Sense::click());
+    compact_title: Option<&str>,
+) {
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, response.enabled(), title)
     });
     ui.painter().rect(
         rect,
-        2.,
-        theme::DARK,
+        3.,
+        theme::LIGHT,
         Stroke::new(
             1_f32,
-            if response.hovered() {
-                theme::ACCENT
+            if open || response.hovered() || response.has_focus() {
+                Color32::WHITE
             } else {
-                theme::LIGHT
+                theme::GROUP_BAR
             },
         ),
         StrokeKind::Inside,
     );
-    ui.painter()
-        .with_clip_rect(rect.with_max_x(rect.right() - 18.))
-        .text(
-            rect.left_center() + egui::vec2(5., 0.),
-            Align2::LEFT_CENTER,
-            title,
+    let text_rect = rect
+        .shrink2(egui::vec2(f32::from(FORM_TEXT_INSET), 0.))
+        .with_max_x(rect.right() - 18.);
+    let color = ui.visuals().text_color();
+    let caption = |text| {
+        single_line_galley(
+            ui,
+            text_rect.width(),
+            text,
             theme::TextRole::FormValue.font(),
-            ui.visuals().text_color(),
-        );
+            color,
+        )
+    };
+    let mut galley = caption(title);
+    if galley.elided {
+        if let Some(short) = compact_title.filter(|short| *short != title) {
+            galley = caption(short);
+        }
+        if !open && !response.clicked() {
+            response.clone().detail_tooltip(title);
+        }
+    }
+    let pos = Align2::LEFT_CENTER
+        .align_size_within_rect(galley.size(), text_rect)
+        .min;
+    ui.painter_at(text_rect).galley(pos, galley, color);
     let arrow = rect.right_center() - egui::vec2(8., 0.);
-    ui.painter().add(egui::Shape::line(
-        vec![
-            arrow + egui::vec2(-3., -1.5),
-            arrow + egui::vec2(0., 1.5),
-            arrow + egui::vec2(3., -1.5),
-        ],
-        Stroke::new(1_f32, ui.visuals().text_color()),
-    ));
-    response
+    select_chevron(ui, arrow, color);
 }
 
-pub(in crate::app) fn searchable_select_popup(
-    response: &egui::Response,
-    id: egui::Id,
+pub(in crate::app) fn searchable_select(
+    ui: &mut egui::Ui,
+    salt: impl std::hash::Hash,
+    width: f32,
+    title: &str,
     selected: usize,
-    options: &[(&str, Color32)],
+    options: &[&str],
 ) -> Option<(usize, bool)> {
-    select_popup_contents(response, id, selected, options, true)
+    let trigger = ui.next_auto_id();
+    let id = trigger.with(salt);
+    if egui::Popup::is_id_open(ui.ctx(), id) && tab_leaves_select(ui.ctx()) {
+        // Traverse from the form field before egui registers it, even when its search box has focus.
+        ui.memory_mut(|m| m.request_focus(trigger));
+    }
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 30.), Sense::click());
+    paint_select_button(
+        ui,
+        rect,
+        &response,
+        egui::Popup::is_id_open(ui.ctx(), id),
+        title,
+        None,
+    );
+    select_popup_contents(
+        &response,
+        id,
+        selected,
+        options,
+        |&label| (label, theme::ACCENT, None),
+        true,
+        ui.ctx().content_rect().width(),
+    )
 }
 
-fn select_popup_contents(
+pub(in crate::app) const PICKER_TEXT_ROW_HEIGHT: f32 = 27.;
+
+pub(in crate::app) fn no_search_matches(ui: &mut egui::Ui, width: f32) {
+    let text = RichText::new(locale::tr(ui, "No matches"))
+        .font(theme::TextRole::FormValue.font())
+        .color(theme::TEXT);
+    ui.add_sized(
+        [width, PICKER_TEXT_ROW_HEIGHT],
+        egui::Label::new(text).selectable(false).truncate(),
+    );
+}
+
+pub(super) fn select_popup_contents<T>(
     response: &egui::Response,
     id: egui::Id,
     selected: usize,
-    options: &[(&str, Color32)],
+    options: &[T],
+    row: impl Fn(&T) -> (&str, Color32, Option<&str>),
     searchable: bool,
+    max_width: f32,
 ) -> Option<(usize, bool)> {
     let last_option = options.len().checked_sub(1)?;
     let ctx = &response.ctx;
@@ -1553,70 +1830,127 @@ fn select_popup_contents(
         return None;
     }
     let open = egui::Popup::is_id_open(ctx, id);
+    if open && tab_leaves_select(ctx) {
+        egui::Popup::close_id(ctx, id);
+        return None;
+    }
     let cursor_id = id.with("highlighted");
     let search_id = id.with("search");
+    let keyboard_session = id.with("keyboard-opened");
+    let pointer_click = response.clicked_by(egui::PointerButton::Primary);
+    let keyboard_open = !open && response.clicked() && !pointer_click;
     if !open {
         ctx.data_mut(|data| {
             data.remove::<usize>(cursor_id);
             data.remove::<String>(search_id);
+            if keyboard_open {
+                data.insert_temp(keyboard_session, true);
+            } else {
+                data.remove::<bool>(keyboard_session);
+            }
         });
     }
     let mut choice = None;
     let popup = egui::Popup::menu(response)
         .id(id)
-        .open_memory(
-            ((!open && response.clicked()) || response.clicked_by(egui::PointerButton::Primary))
-                .then_some(egui::SetOpenCommand::Toggle),
-        )
+        .open_memory((keyboard_open || pointer_click).then_some(egui::SetOpenCommand::Toggle))
         .width(response.rect.width())
         .frame(egui::Frame::new().fill(theme::LIGHT));
     let popup = if searchable {
         popup
             .anchor(response.rect.left_top())
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .frame(context_menu_frame(&ctx.style()).fill(theme::LIGHT))
     } else {
         popup
     };
     popup.show(|ui| {
+        if searchable {
+            // The popup remembers its filtered height. Let the full list grow back around its anchor.
+            let screen = ctx.content_rect();
+            let anchor = response.rect.top();
+            let available = (screen.bottom() - anchor).max(anchor - screen.top());
+            ui.set_max_height((available - 2.).max(0.));
+        } else if !open {
+            response.request_focus();
+        }
         let pointer_moved = ui.input(|input| input.pointer.delta() != Vec2::ZERO);
-        let font = FontId::proportional(14.667);
+        let (font, highlight, ink) = if searchable {
+            (
+                theme::TextRole::FormValue.font(),
+                FORM_OPTION_HIGHLIGHT,
+                Color32::WHITE,
+            )
+        } else {
+            (FontId::proportional(14.667), theme::ACCENT, Color32::BLACK)
+        };
         let width = options
             .iter()
-            .map(|(label, _)| {
+            .map(&row)
+            .map(|(label, _, _)| {
                 ui.painter()
-                    .layout_no_wrap((*label).to_owned(), font.clone(), Color32::WHITE)
+                    .layout_no_wrap(label.to_owned(), font.clone(), Color32::WHITE)
                     .size()
                     .x
                     + 16.
             })
             .fold(response.rect.width(), f32::max)
-            .min(ctx.content_rect().width());
+            .min(max_width.min(ctx.content_rect().width()));
 
-        let navigation = select_navigation(ui, !searchable);
+        let mut navigation = select_navigation(ui, searchable, |key| {
+            (!searchable && matches!(key, Key::Home | Key::End))
+                || (keyboard_open && key == Key::Space)
+        });
+        if keyboard_open
+            && let Some(activation) = navigation
+                .iter()
+                .position(|key| matches!(key, Key::Enter | Key::Space))
+        {
+            navigation.drain(..=activation);
+        }
+        // egui queues directional focus before widgets consume the arrow keys.
+        if navigation
+            .iter()
+            .any(|key| matches!(key, Key::ArrowUp | Key::ArrowDown))
+            && !ui.input(|i| i.key_pressed(Key::Tab))
+        {
+            ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+        }
         let mut search = String::new();
+        let mut reveal_cursor = !open || !navigation.is_empty();
         if searchable {
             search = ui
                 .data(|data| data.get_temp::<String>(search_id))
                 .unwrap_or_default();
+            let was_filtered = !search.trim().is_empty();
             let edit = ui.add_sized(
                 [width, 34.],
-                egui::TextEdit::singleline(&mut search)
+                form_text_box(&mut search)
                     .id(search_id)
-                    .hint_text(locale::tr(ui, "Search"))
-                    .font(theme::TextRole::FormValue.font())
-                    .margin(egui::Margin::symmetric(9, 0))
-                    .vertical_align(egui::Align::Center),
+                    .hint_text(locale::tr(ui, "Search")),
             );
             if !open {
                 edit.request_focus();
             }
-            ui.data_mut(|data| data.insert_temp(search_id, search.clone()));
+            if edit.changed() {
+                reveal_cursor = true;
+                ui.data_mut(|data| {
+                    if was_filtered && search.trim().is_empty() {
+                        data.remove::<usize>(cursor_id);
+                    }
+                    data.insert_temp(search_id, search.clone());
+                });
+            }
         }
         let search = search.trim().to_lowercase();
         let visible = options
             .iter()
+            .map(&row)
             .enumerate()
-            .filter_map(|(index, (label, _))| {
+            .filter_map(|(index, (label, _, _))| {
+                if search.is_empty() {
+                    return Some(index);
+                }
                 let label = label.to_lowercase();
                 let mut label_chars = label.chars();
                 search
@@ -1626,6 +1960,7 @@ fn select_popup_contents(
             })
             .collect::<Vec<_>>();
         let Some(last) = visible.len().checked_sub(1) else {
+            no_search_matches(ui, width);
             return;
         };
         let previous = ui
@@ -1638,18 +1973,27 @@ fn select_popup_contents(
             .unwrap_or(0);
         let (index, confirm) = select_highlight(&navigation, index, last);
         let mut cursor = visible[index];
+        reveal_cursor |= cursor != previous;
         if confirm {
             choice = Some((cursor, true));
             ui.close();
         }
         egui::ScrollArea::vertical()
             .max_height(250.)
+            .animated(false)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.;
                 for index in visible {
-                    let (label, color) = options[index];
+                    let (label, color, detail) = row(&options[index]);
                     let (rect, option) = ui.allocate_exact_size(
-                        egui::vec2(width, if searchable { 27. } else { 32. }),
+                        egui::vec2(
+                            width,
+                            if searchable {
+                                PICKER_TEXT_ROW_HEIGHT
+                            } else {
+                                32.
+                            },
+                        ),
                         Sense::click(),
                     );
                     option.widget_info(|| {
@@ -1660,23 +2004,27 @@ fn select_popup_contents(
                             label,
                         )
                     });
-                    if index == cursor && cursor != previous {
+                    if index == cursor && reveal_cursor {
                         option.scroll_to_me(None);
                     }
-                    if pointer_moved && option.hovered() {
+                    if !reveal_cursor && pointer_moved && option.hovered() {
                         cursor = index;
                     }
                     let highlighted = index == cursor;
                     if highlighted {
-                        ui.painter().rect_filled(rect, 0., theme::ACCENT);
+                        ui.painter().rect_filled(rect, 0., highlight);
                     }
-                    ui.painter().with_clip_rect(rect).text(
-                        rect.left_center() + egui::vec2(8., 0.),
+                    let elided = single_line_text(
+                        ui,
+                        rect.shrink2(egui::vec2(8., 0.)),
                         Align2::LEFT_CENTER,
                         label,
                         font.clone(),
-                        if highlighted { Color32::BLACK } else { color },
+                        if highlighted { ink } else { color },
                     );
+                    if let Some(text) = detail.or(elided.then_some(label)) {
+                        option.clone().detail_tooltip(text);
+                    }
                     if option.clicked() {
                         choice = Some((index, false));
                         ui.close();
@@ -1685,6 +2033,15 @@ fn select_popup_contents(
             });
         ui.data_mut(|data| data.insert_temp(cursor_id, cursor));
     });
+    if (choice.is_some_and(|(_, keyboard)| keyboard)
+        || (open && ctx.input(|i| i.key_pressed(Key::Escape))))
+        && !egui::Popup::is_id_open(ctx, id)
+        && ctx
+            .data(|data| data.get_temp::<bool>(keyboard_session))
+            .unwrap_or(false)
+    {
+        response.request_focus();
+    }
     choice
 }
 
@@ -1743,8 +2100,15 @@ pub(in crate::app) fn button(
     ui: &mut egui::Ui,
     label: impl Into<egui::WidgetText>,
 ) -> egui::Response {
+    literal_button(ui, locale::widget(ui, label.into()))
+}
+
+pub(in crate::app) fn literal_button(
+    ui: &mut egui::Ui,
+    label: impl Into<egui::WidgetText>,
+) -> egui::Response {
     let index = shadow(ui);
-    let response = ui.button(locale::widget(ui, label.into()));
+    let response = ui.button(label);
     finish(ui, index, &response);
     response
 }
@@ -1935,6 +2299,17 @@ pub(in crate::app) fn paint_checkmark(painter: &egui::Painter, rect: Rect, ink: 
 mod tests {
     use super::*;
 
+    fn property_label(ui: &mut egui::Ui, label: &str, key: &str) {
+        FormCaption::new(
+            ui,
+            label,
+            Some(key),
+            egui::vec2(PROPERTY_LABEL_WIDTH, 30.),
+            FormLabel::Wrapped,
+        )
+        .show(ui);
+    }
+
     #[test]
     fn single_line_captions_respect_the_cell_and_parent_clip() {
         let ctx = egui::Context::default();
@@ -1970,6 +2345,53 @@ mod tests {
     }
 
     #[test]
+    fn standard_form_rows_wrap_and_center_in_both_languages() {
+        let ctx = egui::Context::default();
+        for language in [
+            locale::Language::English,
+            locale::Language::SimplifiedChinese,
+        ] {
+            theme::configure_for_language(&ctx, language == locale::Language::SimplifiedChinese);
+            locale::set(&ctx, language);
+            for width in [240., 62.] {
+                let mut control = Rect::NOTHING;
+                let mut label = String::new();
+                let output = ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        label = locale::tr(ui, "Display in editor").to_owned();
+                        form_row(ui, "Display in editor", "editorDisplayMode", width, |ui| {
+                            control = ui
+                                .add_sized([100., 46.], form_text_box(&mut String::new()))
+                                .rect;
+                        });
+                    });
+                });
+                let text = output
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text().replace('\n', " ") == label => {
+                            Some(t)
+                        }
+                        _ => None,
+                    })
+                    .unwrap();
+                assert_eq!(
+                    text.galley.rows.len() > 1,
+                    width < 100.,
+                    "{label} at {width}"
+                );
+                let bounds = text.galley.rect.translate(text.pos.to_vec2());
+                assert!(
+                    (bounds.center().y - control.center().y).abs() <= 1.,
+                    "{label} at {width}: {bounds:?}, {control:?}"
+                );
+                assert!(bounds.right() < control.left());
+            }
+        }
+    }
+
+    #[test]
     fn wrapped_form_labels_center_on_the_control_at_different_widths() {
         let ctx = egui::Context::default();
         theme::configure(&ctx);
@@ -1978,7 +2400,7 @@ mod tests {
             let mut control = Rect::NOTHING;
             let output = ctx.run(egui::RawInput::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    form_row_wrapped_sized(
+                    form_row_sized(
                         ui,
                         label,
                         "editorDisplayMode",
@@ -2196,8 +2618,615 @@ mod tests {
     }
 
     #[test]
+    fn tab_leaves_open_selects_without_committing_the_highlight() {
+        for picker in ["grouped", "plain", "searchable"] {
+            for reverse in [false, true] {
+                let ctx = egui::Context::default();
+                theme::configure(&ctx);
+                let draw = |events, modifiers| {
+                    let mut neighbors = [egui::Id::NULL; 2];
+                    let mut clicked = [false; 2];
+                    let _ = ctx.run(
+                        egui::RawInput {
+                            events,
+                            modifiers,
+                            ..Default::default()
+                        },
+                        |ctx| {
+                            egui::CentralPanel::default().show(ctx, |ui| {
+                                let before = ui.button("Previous field");
+                                let choice = match picker {
+                                    "grouped" => form_select(
+                                        ui,
+                                        "terrain",
+                                        29.,
+                                        &[("Grass", Some("Terrain")), ("Snow", None)],
+                                        Some(0),
+                                        "Grass",
+                                        FormSelectAppearance::Normal,
+                                    ),
+                                    "plain" => select_popup(
+                                        &ui.button("Grass"),
+                                        egui::Id::new("terrain"),
+                                        0,
+                                        &[("Grass", theme::TEXT), ("Snow", theme::TEXT)],
+                                    ),
+                                    _ => searchable_select(
+                                        ui,
+                                        "terrain",
+                                        160.,
+                                        "Grass",
+                                        0,
+                                        &["Grass", "Snow"],
+                                    )
+                                    .map(|(i, _)| i),
+                                };
+                                assert_eq!(
+                                    choice, None,
+                                    "{picker} committed an unconfirmed choice"
+                                );
+                                let after = ui.button("Next field");
+                                neighbors = [before.id, after.id];
+                                clicked = [before.clicked(), after.clicked()];
+                            });
+                        },
+                    );
+                    (neighbors, clicked)
+                };
+                let key = |key, modifiers| {
+                    draw(
+                        vec![egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers,
+                        }],
+                        modifiers,
+                    )
+                };
+                let none = egui::Modifiers::NONE;
+                let (neighbors, _) = draw(vec![], none);
+                key(Key::Tab, none);
+                key(Key::Tab, none);
+                key(Key::Enter, none);
+                for mouse in [false, true] {
+                    if mouse {
+                        let pos = ctx.read_response(neighbors[0]).unwrap().rect.left_bottom()
+                            + egui::vec2(10., 12.);
+                        for pressed in [true, false] {
+                            draw(
+                                vec![
+                                    egui::Event::PointerMoved(pos),
+                                    egui::Event::PointerButton {
+                                        pos,
+                                        button: egui::PointerButton::Primary,
+                                        pressed,
+                                        modifiers: none,
+                                    },
+                                ],
+                                none,
+                            );
+                        }
+                    }
+                    assert!(
+                        egui::Popup::is_any_open(&ctx),
+                        "open {picker}, mouse={mouse}"
+                    );
+                    draw(vec![], none);
+                    if picker == "searchable" {
+                        draw(vec![egui::Event::Text("Sn".into())], none);
+                    }
+                    key(Key::ArrowDown, none);
+                    key(
+                        Key::Tab,
+                        if reverse {
+                            egui::Modifiers::SHIFT
+                        } else {
+                            none
+                        },
+                    );
+                    assert!(
+                        !egui::Popup::is_any_open(&ctx),
+                        "{picker} stayed open after Tab"
+                    );
+                    draw(vec![], none);
+                    let target = usize::from(!reverse);
+                    assert!(
+                        ctx.memory(|m| m.has_focus(neighbors[target])),
+                        "{picker} reverse={reverse} mouse={mouse}"
+                    );
+                    assert!(
+                        key(Key::Enter, none).1[target],
+                        "activate the adjacent field"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn select_popup_keyboard_activation_returns_to_the_trigger() {
+        for searchable in [false, true] {
+            let ctx = egui::Context::default();
+            let id = egui::Id::new("terrain-menu");
+            let frame = |keys: &[Key]| {
+                let mut choice = None;
+                let mut trigger = egui::Id::NULL;
+                let _ = ctx.run(
+                    egui::RawInput {
+                        events: keys
+                            .iter()
+                            .map(|&key| egui::Event::Key {
+                                key,
+                                physical_key: None,
+                                pressed: true,
+                                repeat: false,
+                                modifiers: Default::default(),
+                            })
+                            .collect(),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            let button = ui.button("Terrain");
+                            trigger = button.id;
+                            choice = select_popup_contents(
+                                &button,
+                                id,
+                                0,
+                                &["Grass", "Snow"],
+                                |&label| (label, theme::TEXT, None),
+                                searchable,
+                                160.,
+                            );
+                            let _ = ui.button("Next field");
+                        });
+                    },
+                );
+                (trigger, choice)
+            };
+            let (trigger, _) = frame(&[]);
+            frame(&[Key::Tab]);
+            assert!(ctx.memory(|m| m.has_focus(trigger)));
+            assert_eq!(frame(&[Key::Enter]).1, None, "opening must not commit");
+            assert!(egui::Popup::is_id_open(&ctx, id));
+            frame(&[]);
+            frame(&[Key::ArrowDown]);
+            let expected_focus = if searchable {
+                id.with("search")
+            } else {
+                trigger
+            };
+            assert!(
+                ctx.memory(|m| m.has_focus(expected_focus)),
+                "navigation keeps focus"
+            );
+            assert_eq!(frame(&[Key::Escape]).1, None);
+            assert!(!egui::Popup::is_id_open(&ctx, id));
+            frame(&[]);
+            assert!(ctx.memory(|m| m.has_focus(trigger)), "cancel returns focus");
+            frame(&[Key::Space]);
+            frame(&[]);
+            assert_eq!(frame(&[Key::ArrowDown, Key::Enter]).1, Some((1, true)));
+            frame(&[]);
+            assert!(
+                ctx.memory(|m| m.has_focus(trigger)),
+                "confirm returns focus"
+            );
+        }
+    }
+
+    #[test]
+    fn clicking_popup_search_keeps_it_open_and_an_outside_click_focuses_its_target() {
+        let ctx = egui::Context::default();
+        let id = egui::Id::new("terrain-menu");
+        let mut note = String::new();
+        let outside = egui::Id::new("note");
+        let mut frame = |events| {
+            let mut trigger = Rect::NOTHING;
+            let mut choice = None;
+            let _ = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            let button = ui.button("Terrain");
+                            trigger = button.rect;
+                            choice = select_popup_contents(
+                                &button,
+                                id,
+                                0,
+                                &["Grass", "Snow"],
+                                |&label| (label, theme::TEXT, None),
+                                true,
+                                160.,
+                            );
+                            ui.add(egui::TextEdit::singleline(&mut note).id(outside));
+                        });
+                    });
+                },
+            );
+            assert_eq!(choice, None);
+            trigger
+        };
+        let trigger = frame(vec![]);
+        let mut click = |pos| {
+            for pressed in [true, false] {
+                frame(vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ]);
+            }
+            frame(vec![]);
+        };
+        click(trigger.center());
+        let search = id.with("search");
+        click(ctx.read_response(search).unwrap().rect.center());
+        assert!(
+            egui::Popup::is_id_open(&ctx, id),
+            "editing the query keeps the menu open"
+        );
+        assert!(ctx.memory(|m| m.has_focus(search)));
+        click(ctx.read_response(outside).unwrap().rect.right_center() - egui::vec2(8., 0.));
+        assert!(!egui::Popup::is_id_open(&ctx, id));
+        assert!(ctx.memory(|m| m.has_focus(outside)));
+    }
+
+    #[test]
+    fn long_select_menus_keep_the_current_row_in_view_on_open_and_after_search() {
+        for searchable in [false, true] {
+            let options: Vec<_> = (0..40).map(|i| format!("Terrain {i:02}")).collect();
+            let ctx = egui::Context::default();
+            theme::configure(&ctx);
+            let id = egui::Id::new("terrain-list");
+            let mut time = 0.;
+            let mut draw = |events| {
+                time += 0.25;
+                let mut choice = None;
+                let out = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(480., 400.),
+                        )),
+                        time: Some(time),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            let button = ui.button("Pick terrain");
+                            choice = select_popup_contents(
+                                &button,
+                                id,
+                                32,
+                                &options,
+                                |s| (s, theme::TEXT, None),
+                                searchable,
+                                180.,
+                            );
+                        });
+                    },
+                );
+                (out, choice)
+            };
+            let key = |key, modifiers| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            };
+            let pos = egui::pos2(23., 16.);
+            let click = |pressed| {
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ]
+            };
+            let visible = |out: &egui::FullOutput, name: &str| {
+                out.shapes.iter().any(|s| {
+                    matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == name
+                    && s.clip_rect.contains_rect(Rect::from_min_size(t.pos, t.galley.size())))
+                })
+            };
+            draw(vec![]);
+            for pressed in [true, false] {
+                assert_eq!(draw(click(pressed)).1, None);
+            }
+            draw(vec![]);
+            assert!(
+                visible(&draw(vec![]).0, &options[32]),
+                "opening long list (searchable={searchable})"
+            );
+            if searchable {
+                draw(vec![egui::Event::Text("03".into())]);
+                let (out, choice) = draw(vec![]);
+                assert!(visible(&out, &options[3]) && !visible(&out, &options[32]));
+                assert_eq!(choice, None);
+                draw(vec![
+                    key(Key::A, egui::Modifiers::COMMAND),
+                    key(Key::Backspace, egui::Modifiers::NONE),
+                ]);
+            } else {
+                assert_eq!(draw(vec![key(Key::Home, egui::Modifiers::NONE)]).1, None);
+                draw(vec![]);
+                assert!(visible(&draw(vec![]).0, &options[0]));
+                draw(vec![key(Key::Escape, egui::Modifiers::NONE)]);
+                assert!(!egui::Popup::is_id_open(&ctx, id));
+                for pressed in [true, false] {
+                    draw(click(pressed));
+                }
+            }
+            draw(vec![]);
+            let (restored, _) = draw(vec![]);
+            if searchable {
+                let visible_rows = options
+                    .iter()
+                    .filter(|name| visible(&restored, name))
+                    .count();
+                assert!(
+                    visible_rows >= 8,
+                    "clearing the filter only showed {visible_rows} full rows"
+                );
+            }
+            assert!(
+                visible(&restored, &options[32]),
+                "restoring unfiltered selection"
+            );
+            assert_eq!(
+                draw(vec![
+                    key(Key::ArrowUp, egui::Modifiers::NONE),
+                    key(Key::Enter, egui::Modifiers::NONE)
+                ])
+                .1,
+                Some((31, true))
+            );
+        }
+    }
+
+    #[test]
+    fn select_popup_reveals_an_elided_option_on_hover() {
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        ctx.style_mut(|style| style.interaction.tooltip_delay = 0.);
+        let name = "RiverBank_Lakeside_山崖_转角".repeat(3);
+        let id = egui::Id::new("long-menu-option");
+        let mut pointer = egui::pos2(10., 10.);
+        let mut output = egui::FullOutput::default();
+        for frame in 0..8 {
+            output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(240., 260.),
+                    )),
+                    time: Some(f64::from(frame) * 0.25),
+                    events: vec![egui::Event::PointerMoved(pointer)],
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let button = ui.button("Choose");
+                        if frame == 0 {
+                            egui::Popup::open_id(ctx, id);
+                        }
+                        select_popup(&button, id, 0, &[(&name, theme::TEXT)]);
+                    });
+                },
+            );
+            if let Some(pos) = output.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == name => Some(t.pos),
+                _ => None,
+            }) {
+                pointer = pos + egui::vec2(5., 5.);
+            }
+        }
+        let labels: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == name => Some(t.galley.elided),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(labels, [true, false], "truncated row and full hover text");
+    }
+
+    #[test]
+    fn closed_select_shows_complete_titles_and_guidance_on_hover() {
+        use FormSelectAppearance::{Guided, Normal};
+        let long = "上方 / Above the selected entity";
+        for (name, clipped, appearance) in [
+            ("North", false, Normal),
+            (long, true, Normal),
+            ("North", false, Guided("Direction help")),
+            (long, true, Guided("Direction help")),
+        ] {
+            let ctx = egui::Context::default();
+            theme::configure(&ctx);
+            ctx.style_mut(|style| style.interaction.tooltip_delay = 0.);
+            let mut output = egui::FullOutput::default();
+            for frame in 0..5 {
+                output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(320., 200.),
+                        )),
+                        time: Some(f64::from(frame) * 0.25),
+                        events: vec![egui::Event::PointerMoved(egui::pos2(36., 22.))],
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(115., 30.),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    form_select(
+                                        ui,
+                                        "direction",
+                                        30.,
+                                        &[(name, None)],
+                                        Some(0),
+                                        name,
+                                        appearance,
+                                    );
+                                },
+                            );
+                        });
+                    },
+                );
+            }
+            let captions: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == name => Some(t.galley.elided),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(captions.first(), Some(&clipped));
+            assert_eq!(
+                captions.get(1),
+                (clipped && appearance == Normal).then_some(&false),
+                "full title on hover"
+            );
+            if let Guided(help) = appearance {
+                let expected = if clipped {
+                    format!("{name}\n{help}")
+                } else {
+                    help.into()
+                };
+                assert!(
+                    output.shapes.iter().any(|s| matches!(&s.shape,
+                        egui::Shape::Text(t) if t.galley.text() == expected && !t.galley.elided
+                    )),
+                    "missing guidance: {expected}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn grouped_select_elides_long_rows_and_reveals_their_full_names_on_hover() {
+        let heading = "地形 / Terrain classification — ".repeat(7);
+        let name = "Waterfall_Spring_Upper_Terrace_".repeat(6);
+        let unavailable = "External_Autumn_Cliff_Path_".repeat(6);
+        let options = [
+            FormSelectOption::from(("Terrain", None)),
+            FormSelectOption::from((name.as_str(), Some(heading.as_str()))),
+            FormSelectOption::from((unavailable.as_str(), false)),
+        ];
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        ctx.style_mut(|s| {
+            s.interaction.tooltip_delay = 0.;
+            s.spacing.menu_width = 220.;
+        });
+        let mut time = 0.;
+        let mut draw = |events| {
+            time += 0.25;
+            let mut choice = None;
+            let out = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(560., 320.),
+                    )),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.scope(|ui| {
+                            ui.set_width(160.);
+                            ui.set_clip_rect(ui.clip_rect().with_max_x(288.));
+                            choice = form_select(
+                                ui,
+                                "grouped",
+                                29.,
+                                &options,
+                                Some(0),
+                                "Terrain",
+                                FormSelectAppearance::Normal,
+                            );
+                        });
+                    });
+                },
+            );
+            (out, choice)
+        };
+        draw(vec![]);
+        let pointer = |pos, pressed| {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        for pressed in [true, false] {
+            draw(pointer(egui::pos2(55., 20.), pressed));
+        }
+        let (menu, _) = draw(vec![]);
+        let mut option_pos = egui::Pos2::ZERO;
+        for caption in [&heading, &unavailable, &name] {
+            let row = menu
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == caption => Some(t),
+                    _ => None,
+                })
+                .expect("visible menu row");
+            assert!(
+                row.galley.elided && row.galley.size().x < 220.,
+                "elide {caption} within the panel"
+            );
+            let pos = row.pos + egui::vec2(5., 7.);
+            draw(vec![egui::Event::PointerMoved(pos)]);
+            draw(vec![]);
+            let (hover, _) = draw(vec![]);
+            assert!(hover.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+                if t.galley.text() == caption && !t.galley.elided && t.galley.job.sections[0].format.color == theme::HELP_TEXT
+            )), "full hover text for {caption}");
+            if caption == &name {
+                option_pos = pos;
+            } else {
+                for pressed in [true, false] {
+                    assert_eq!(draw(pointer(pos, pressed)).1, None);
+                }
+                assert!(egui::Popup::is_any_open(&ctx));
+            }
+        }
+        draw(pointer(option_pos, true));
+        assert_eq!(draw(pointer(option_pos, false)).1, Some(1));
+    }
+
+    #[test]
     fn form_select_replays_navigation_keys_in_input_order() {
         let ctx = egui::Context::default();
+        theme::configure(&ctx);
         let draw = |events| {
             let mut selected = None;
             let _ = ctx.run(
@@ -2215,8 +3244,13 @@ mod tests {
                             ui,
                             "test-picker",
                             29.,
-                            &[("First", None), ("Second", None), ("Third", None)],
-                            Some(2),
+                            &[
+                                FormSelectOption::from(("First", Some("Group"))),
+                                FormSelectOption::from(("Unavailable", false)),
+                                FormSelectOption::from(("Second", None)),
+                                FormSelectOption::from(("Third", None)),
+                            ],
+                            Some(3),
                             "Third",
                             FormSelectAppearance::Normal,
                         );
@@ -2248,7 +3282,7 @@ mod tests {
                 modifiers: egui::Modifiers::NONE,
             })
             .collect();
-        assert_eq!(draw(events), Some(1));
+        assert_eq!(draw(events), Some(2));
     }
 
     #[test]
@@ -2304,7 +3338,7 @@ mod tests {
                     |ctx| {
                         egui::CentralPanel::default().show(ctx, |ui| {
                             ui.scope_builder(egui::UiBuilder::new().max_rect(cell), |ui| {
-                                property_label_with_width(ui, label, key, cell.width());
+                                form_row(ui, label, key, cell.width(), |_| {});
                             });
                         });
                     },
@@ -2313,6 +3347,7 @@ mod tests {
             let popup = output
                 .shapes
                 .iter()
+                .rev()
                 .find_map(|shape| popup_rect(&shape.shape))
                 .unwrap_or_else(|| panic!("{key} hover did not show its help"));
             let gap = if above {

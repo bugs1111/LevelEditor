@@ -142,9 +142,7 @@ fn buffered_text_kind(
         draft = current.into();
     }
     let edit = if multiline {
-        egui::TextEdit::multiline(&mut draft)
-            .font(theme::TextRole::FormValue.font())
-            .margin(egui::Margin::same(panels::source_controls::FORM_TEXT_INSET))
+        panels::source_controls::form_text_area(&mut draft)
     } else {
         panels::source_controls::form_text_box(&mut draft)
     };
@@ -174,25 +172,22 @@ fn buffered_text_kind(
 }
 
 pub(super) fn form(ui: &mut egui::Ui, value: &Value, properties: &[Property]) -> Value {
-    use super::panels::source_controls;
-    let mut patch = serde_json::Map::new();
-    egui::Grid::new(
-        ui.id()
-            .with(("property-form", properties.first().map(|p| p.0))),
+    let id = ("property-form", properties.first().map(|p| p.0));
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .id_salt(id)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+        |ui| {
+            ui.spacing_mut().item_spacing.y = 8.;
+            form_with_label_width(
+                ui,
+                value,
+                properties,
+                panels::source_controls::PROPERTY_LABEL_WIDTH,
+            )
+        },
     )
-    .num_columns(2)
-    .min_col_width(source_controls::PROPERTY_LABEL_WIDTH)
-    .spacing([18.0, 8.0])
-    .show(ui, |ui| {
-        for Property(key, label, widget) in properties {
-            source_controls::property_label(ui, label, key);
-            if let Some(next) = property_value(ui, key, widget, &value[*key]) {
-                patch.insert((*key).into(), next);
-            }
-            ui.end_row();
-        }
-    });
-    Value::Object(patch)
+    .inner
 }
 
 pub(super) fn form_with_label_width(
@@ -204,19 +199,8 @@ pub(super) fn form_with_label_width(
     use super::panels::source_controls;
     let mut patch = serde_json::Map::new();
     for Property(key, label, widget) in properties {
-        let next = source_controls::form_row_wrapped(ui, label, key, label_width, |ui| {
-            if matches!(widget, Widget::Bool) {
-                let mut checked = value[*key].as_bool().unwrap_or(false);
-                source_controls::checkbox(ui, &mut checked, "")
-                    .changed()
-                    .then(|| json!(checked))
-            } else if matches!(widget, Widget::Text) {
-                let size = egui::vec2(ui.available_width(), 33.);
-                buffered_text_sized(ui, key, value[*key].as_str().unwrap_or(""), size)
-                    .map(Value::String)
-            } else {
-                property_value(ui, key, widget, &value[*key])
-            }
+        let next = source_controls::form_row(ui, label, *key, label_width, |ui| {
+            property_value(ui, key, widget, &value[*key])
         });
         if let Some(next) = next {
             patch.insert((*key).into(), next);
@@ -235,7 +219,8 @@ pub(super) fn property_value(
     let mut current = current.clone();
     let changed = match widget {
         Widget::Text => {
-            if let Some(v) = buffered_text(ui, key, current.as_str().unwrap_or("")) {
+            let size = egui::vec2(ui.available_width(), 33.);
+            if let Some(v) = buffered_text_sized(ui, key, current.as_str().unwrap_or(""), size) {
                 current = json!(v);
                 true
             } else {
@@ -340,21 +325,15 @@ pub(super) fn property_value(
             }
         }
         Widget::Choice(choices) => {
-            let mut v = current.as_str().unwrap_or(choices[0]).to_owned();
-            let old = v.clone();
-            panels::source_controls::form_combo(ui.id().with(key))
-                .selected_text(locale::tr(ui, &v))
-                .show_ui(ui, |ui| {
-                    for option in *choices {
-                        ui.selectable_value(&mut v, (*option).into(), locale::tr(ui, option));
-                    }
-                });
-            if v != old {
-                current = json!(v);
-                true
-            } else {
-                false
-            }
+            let stored = current.as_str().unwrap_or(choices[0]);
+            return source_controls::form_choice(
+                ui,
+                ui.id().with(key),
+                30.,
+                stored,
+                choices.iter().map(|&key| (key, key)),
+            )
+            .map(|key| json!(key));
         }
         Widget::Path => {
             let mut v = current.as_str().unwrap_or("").to_owned();
@@ -454,20 +433,22 @@ pub(super) fn tags(ui: &mut egui::Ui, label: &str, value: &Value) -> Option<Valu
                 .join(", ")
         })
         .unwrap_or_default();
-    source_controls::form_row_wrapped(
+    source_controls::form_row(
         ui,
         label,
         label,
         source_controls::PROPERTY_LABEL_WIDTH,
         |ui| {
-            ui.text_edit_singleline(&mut text).changed().then(|| {
-                json!(
-                    text.split(',')
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .collect::<Vec<_>>()
-                )
-            })
+            ui.add(source_controls::form_text_box(&mut text))
+                .changed()
+                .then(|| {
+                    json!(
+                        text.split(',')
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .collect::<Vec<_>>()
+                    )
+                })
         },
     )
 }
@@ -2330,13 +2311,21 @@ mod tests {
         draw(vec![click(last, false)]);
         assert_eq!(*chosen.borrow(), Some(json!("Entry999")));
         chosen.borrow_mut().take();
+        locale::set(&ctx, locale::Language::SimplifiedChinese);
         draw(vec![]);
 
         draw(vec![egui::Event::PointerMoved(button), click(button, true)]);
         draw(vec![click(button, false)]);
         let menu = draw(vec![]);
-        assert!(find(&menu, "Search").is_some());
+        assert!(find(&menu, "搜索").is_some());
+        draw(vec![egui::Event::Text("z".into())]);
+        let empty = draw(vec![key(Key::Enter)]);
+        assert!(find(&empty, "无匹配项").is_some());
+        assert!(enum_picker::is_open(&ctx));
+        assert!(chosen.borrow().is_none());
+        draw(vec![key(Key::Backspace)]);
         let filtered = draw(vec![egui::Event::Text("e999".into())]);
+        assert!(find(&filtered, "无匹配项").is_none());
         assert!(find(&filtered, "Entry999").is_some());
         assert!(find(&filtered, "Entry998").is_none());
         draw(vec![egui::Event::Key {

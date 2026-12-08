@@ -347,7 +347,6 @@ pub struct EditorApp {
     rule_group_uid: Option<i64>,
     open_rule_groups: HashSet<(i64, i64)>,
     rule_uid: Option<i64>,
-    last_rule_list_row: Option<i64>,
     rule_draft: Option<panels::RuleDraft>,
     rule_hover: Option<(i64, i64, Option<i64>)>,
     command_palette: bool,
@@ -593,7 +592,6 @@ impl EditorApp {
             rule_group_uid: None,
             open_rule_groups: HashSet::new(),
             rule_uid: None,
-            last_rule_list_row: None,
             rule_draft: None,
             rule_hover: None,
             command_palette: false,
@@ -803,7 +801,8 @@ impl EditorApp {
         self.definition_uid = None;
         self.rule_draft = None;
         self.rule_hover = None;
-        self.last_rule_list_row = None;
+        self.rule_uid = None;
+        self.rule_group_uid = None;
         self.field_uid = None;
         self.field_type_picker = None;
         self.point_pick = None;

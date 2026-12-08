@@ -413,7 +413,7 @@ impl EditorApp {
         ui.visuals_mut().text_cursor.stroke = Stroke::new(1_f32, Color32::WHITE);
         let search_response = ui.add_sized(
             [ui.available_width(), 33.],
-            egui::TextEdit::singleline(&mut search)
+            panels::source_controls::form_text_box(&mut search)
                 .id(search_input)
                 .font(FontId::proportional(14.667))
                 .text_color(Color32::WHITE)

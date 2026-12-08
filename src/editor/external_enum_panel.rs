@@ -66,6 +66,7 @@ impl EditorApp {
         ui: &mut egui::Ui,
         source: &str,
         definitions: &[Value],
+        filtering: bool,
     ) {
         let project = self.project.as_ref().unwrap();
         let Ok(path) = project.make_absolute_file_path(source) else {
@@ -81,7 +82,7 @@ impl EditorApp {
             "{}_externalEnums_tag_{source}",
             text(&project.json, "iid", "")
         );
-        let mut open = self.settings.ui_state_int(&key, None, 1) != 0;
+        let mut open = filtering || self.settings.ui_state_int(&key, None, 1) != 0;
         let name = source.rsplit(['/', '\\']).next().unwrap_or(source);
         let missing = status == FileStatus::Missing;
         ui.push_id(source, |ui| {
@@ -98,34 +99,35 @@ impl EditorApp {
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 1.;
-                                let (arrow_rect, toggle) =
-                                    ui.allocate_exact_size(egui::vec2(23., 24.), Sense::click());
-                                let offsets = if open {
-                                    [
-                                        egui::vec2(-5., -2.),
-                                        egui::vec2(0., 3.),
-                                        egui::vec2(5., -2.),
-                                    ]
-                                } else {
-                                    [
-                                        egui::vec2(-3., -5.),
-                                        egui::vec2(2., 0.),
-                                        egui::vec2(-3., 5.),
-                                    ]
-                                };
-                                ui.painter().add(egui::Shape::line(
-                                    offsets.map(|offset| arrow_rect.center() + offset).to_vec(),
-                                    Stroke::new(2_f32, Color32::WHITE),
-                                ));
                                 let row_width = (ui.available_width()
                                     - if missing { 48. } else { 72. })
                                 .max(12.);
                                 let (name_rect, name_response) = ui.allocate_exact_size(
                                     egui::vec2(row_width, 24.),
-                                    Sense::click(),
+                                    if filtering {
+                                        Sense::hover()
+                                    } else {
+                                        Sense::click()
+                                    },
                                 );
-                                ui.painter_at(name_rect).text(
-                                    name_rect.left_center() + egui::vec2(1., 0.),
+                                if !filtering {
+                                    if name_response.clicked() {
+                                        open = !open;
+                                        self.settings.set_ui_state_int(&key, None, i64::from(open));
+                                    }
+                                    source_controls::disclosure_icon(open).paint_at(
+                                        ui,
+                                        Rect::from_center_size(
+                                            name_rect.left_center() + egui::vec2(12., 0.),
+                                            Vec2::splat(20.),
+                                        ),
+                                    );
+                                }
+                                if source_controls::single_line_text(
+                                    ui,
+                                    name_rect.with_min_x(
+                                        name_rect.left() + if filtering { 6. } else { 25. },
+                                    ),
                                     Align2::LEFT_CENTER,
                                     name,
                                     FontId::new(
@@ -133,8 +135,9 @@ impl EditorApp {
                                         egui::FontFamily::Name("panel-title".into()),
                                     ),
                                     Color32::WHITE,
-                                );
-                                let toggle = toggle.clicked() || name_response.clicked();
+                                ) {
+                                    name_response.clone().detail_tooltip(source);
+                                }
                                 if source_icon(
                                     ui,
                                     egui::include_image!("../../assets/icons/refresh.svg"),
@@ -157,17 +160,12 @@ impl EditorApp {
                                 {
                                     self.locate_project_path(path.clone(), true);
                                 }
-                                let remove = source_icon(
+                                if source_icon(
                                     ui,
                                     egui::include_image!("../../assets/icons/delete.svg"),
                                     "Remove this external Enum source",
                                     Color32::from_rgb(113, 20, 5),
-                                );
-                                if toggle || remove {
-                                    open = !open;
-                                    self.settings.set_ui_state_int(&key, None, i64::from(open));
-                                }
-                                if remove {
+                                ) {
                                     self.pending_enum_removal = Some(source.to_owned());
                                 }
                             });
@@ -215,23 +213,10 @@ impl EditorApp {
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = 1.;
-                                            let (rect, row) = ui.allocate_exact_size(
-                                                egui::vec2(
-                                                    (ui.available_width() - 21.).max(20.),
-                                                    33.,
-                                                ),
-                                                Sense::click(),
-                                            );
-                                            ui.painter_at(rect).text(
-                                                rect.left_center() + egui::vec2(4., 0.),
-                                                Align2::LEFT_CENTER,
+                                            let row = definition_sidebar::enum_definition_row(
+                                                ui,
                                                 text(def, "identifier", "Enum"),
-                                                FontId::proportional(14.),
-                                                if selected {
-                                                    Color32::BLACK
-                                                } else {
-                                                    Color32::WHITE
-                                                },
+                                                selected,
                                             );
                                             if row.clicked() {
                                                 self.definition_uid = Some(uid);
@@ -272,12 +257,17 @@ impl EditorApp {
 
     pub(super) fn source_enum_form(&mut self, ui: &mut egui::Ui) {
         let Some(uid) = self.definition_uid else {
-            source_controls::centered_help_card(
-                ui,
-                ui.available_width(),
-                56.,
-                "Enumerations (Enums) are list of values. Examples: your enemy types, items, states etc.",
-            );
+            let has_external_enums = self
+                .project
+                .as_ref()
+                .and_then(|p| p.json["defs"]["externalEnums"].as_array())
+                .is_some_and(|defs| !defs.is_empty());
+            let message = if has_external_enums {
+                "Select an enum from the list to see its values."
+            } else {
+                "Enumerations (Enums) are list of values. Examples: your enemy types, items, states etc."
+            };
+            source_controls::centered_help_card(ui, ui.available_width(), 56., message);
             return;
         };
         let project = self.project.as_ref().unwrap();
@@ -318,7 +308,7 @@ impl EditorApp {
             }
         });
         ui.add_space(6.);
-        source_controls::form_row_wrapped(ui, "Enum identifier", "identifier", 110., |ui| {
+        source_controls::form_row(ui, "Enum identifier", "identifier", 110., |ui| {
             let mut name = text(&def, "identifier", "");
             ui.add_sized(
                 [ui.available_width(), 30.],

@@ -299,7 +299,7 @@ pub(super) fn show(
                                 let width = (draft.value.chars().count() as f32 * 8. + 22.)
                                     .clamp(32., ui.available_width().max(32.));
                                 let response = ui.add(
-                                    egui::TextEdit::singleline(&mut draft.value)
+                                    source_controls::form_text_box(&mut draft.value)
                                         .id(input_id)
                                         .desired_width(width)
                                         .text_color(Color32::from_rgb(235, 78, 0)),

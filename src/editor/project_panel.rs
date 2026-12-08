@@ -120,21 +120,17 @@ fn project_choice(
         .unwrap_or(choices.len());
     let options = choices
         .iter()
-        .map(|(_, label)| (locale::tr(ui, label), Color32::WHITE))
+        .map(|(_, label)| locale::tr(ui, label))
         .collect::<Vec<_>>();
     let width = if key == "when" {
         (ui.available_width() * 0.45).min(200.)
     } else {
         ui.available_width()
     };
-    let title = options.get(selected).map_or(current, |option| option.0);
-    let response = source_controls::searchable_select_button(ui, width, title);
-    if let Some((picked, by_enter)) = source_controls::searchable_select_popup(
-        &response,
-        response.id.with(key),
-        selected,
-        &options,
-    ) && choices[picked].0 != current
+    let title = options.get(selected).copied().unwrap_or(current);
+    if let Some((picked, by_enter)) =
+        source_controls::searchable_select(ui, key, width, title, selected, &options)
+        && choices[picked].0 != current
     {
         patch[key] = json!(choices[picked].0);
         by_enter
@@ -1966,6 +1962,49 @@ mod tests {
     }
 
     #[test]
+    fn escaping_keyboard_opened_json_style_keeps_focus_in_project_settings() {
+        let (mut app, ctx) = editor();
+        app.panel = Some(Panel::Project);
+        app.project.as_mut().unwrap().json["jsonStyle"] = json!("Full");
+        let output = frame(&mut app, &ctx, vec![]);
+        let style = label(&output, "FULL (fully indented)").unwrap().center();
+        let mut press = |key| {
+            frame(
+                &mut app,
+                &ctx,
+                vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Default::default(),
+                }],
+            )
+        };
+        let trigger = (0..80)
+            .find_map(|_| {
+                press(Key::Tab);
+                let focused = ctx.memory(|m| m.focused())?;
+                ctx.read_response(focused)?
+                    .rect
+                    .contains(style)
+                    .then_some(focused)
+            })
+            .expect("JSON style can be reached using Tab");
+        press(Key::Enter);
+        assert!(egui::Popup::is_any_open(&ctx));
+        press(Key::ArrowDown);
+        press(Key::Escape);
+        assert!(!egui::Popup::is_any_open(&ctx));
+        assert!(
+            ctx.memory(|m| m.has_focus(trigger)),
+            "Escape returns to JSON style"
+        );
+        assert!(app.panel == Some(Panel::Project));
+        assert_eq!(app.project.as_ref().unwrap().json["jsonStyle"], "Full");
+    }
+
+    #[test]
     fn preview_154_json_style_picker_is_undoable() {
         let (mut app, ctx) = editor();
         app.project.as_mut().unwrap().json["jsonStyle"] = json!("Full");
@@ -1977,7 +2016,33 @@ mod tests {
             label(&out, "FULL (fully indented)").unwrap().center(),
         );
         frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &ctx, vec![egui::Event::Text("q".into())]);
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let empty = frame(&mut app, &ctx, vec![key(Key::Enter)]);
+        assert!(label(&empty, "No matches").is_some());
+        assert!(egui::Popup::is_any_open(&ctx));
+        assert_eq!(app.project.as_ref().unwrap().json["jsonStyle"], "Full");
+        frame(&mut app, &ctx, vec![key(Key::Backspace)]);
+        frame(&mut app, &ctx, vec![egui::Event::Text("wrong".into())]);
+        frame(
+            &mut app,
+            &ctx,
+            vec![egui::Event::Key {
+                key: Key::ArrowUp,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::SHIFT,
+            }],
+        );
         let filtered = frame(&mut app, &ctx, vec![egui::Event::Text("compact".into())]);
+        assert!(label(&filtered, "No matches").is_none());
         assert!(
             label(
                 &filtered,
@@ -1986,17 +2051,7 @@ mod tests {
             .is_some()
         );
         assert!(label(&filtered, "MINIFIED (minimal file size, no indentation)").is_none());
-        frame(
-            &mut app,
-            &ctx,
-            vec![egui::Event::Key {
-                key: Key::Enter,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-        );
+        frame(&mut app, &ctx, vec![key(Key::Enter)]);
         assert_eq!(app.project.as_ref().unwrap().json["jsonStyle"], "Compact");
         assert!(app.history.undo(app.project.as_mut().unwrap()));
         assert_eq!(app.project.as_ref().unwrap().json["jsonStyle"], "Full");
@@ -2221,6 +2276,68 @@ mod tests {
         );
         assert!(app.history.undo(app.project.as_mut().unwrap()));
         assert_eq!(app.project.as_ref().unwrap().json, before);
+    }
+
+    #[test]
+    fn searchable_project_choice_reveals_only_truncated_titles() {
+        let choices = [
+            ("Manual", "Run manually"),
+            ("AfterLoad", "Run after loading"),
+        ];
+        for (language, width, clipped) in [
+            (locale::Language::English, 160., true),
+            (locale::Language::SimplifiedChinese, 160., true),
+            (locale::Language::English, 480., false),
+        ] {
+            let ctx = egui::Context::default();
+            locale::configure(&ctx, language);
+            ctx.style_mut(|style| style.interaction.tooltip_delay = 0.);
+            let mut patch = json!({});
+            let mut out = egui::FullOutput::default();
+            for frame in 0..5 {
+                out = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 200.),
+                        )),
+                        time: Some(f64::from(frame) * 0.25),
+                        events: vec![egui::Event::PointerMoved(egui::pos2(24., 20.))],
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            project_choice(
+                                ui,
+                                &json!({"when":"AfterLoad"}),
+                                &mut patch,
+                                "when",
+                                &choices,
+                            );
+                        });
+                    },
+                );
+            }
+            let title = locale::tr_ctx(&ctx, "Run after loading");
+            let titles: Vec<_> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == title => Some(t.galley.elided),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                titles,
+                if clipped {
+                    &[true, false][..]
+                } else {
+                    &[false][..]
+                },
+                "{language:?}"
+            );
+            assert_eq!(patch, json!({}));
+        }
     }
 
     #[cfg(not(all(target_os = "macos", feature = "mac-app-store")))]

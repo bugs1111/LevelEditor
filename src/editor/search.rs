@@ -637,10 +637,9 @@ impl EditorApp {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
                 let input = ui.add_sized(
                     [width, 33.],
-                    egui::TextEdit::singleline(&mut self.search)
+                    panels::source_controls::form_text_box(&mut self.search)
                         .hint_text(locale::tr(ui, "Search for worlds, levels, entities etc."))
                         .font(FontId::proportional(14.667))
-                        .margin(egui::Margin::symmetric(8, 5))
                         .background_color(theme::DARK)
                         .text_color(Color32::WHITE),
                 );

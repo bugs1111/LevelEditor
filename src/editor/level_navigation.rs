@@ -199,7 +199,8 @@ impl EditorApp {
         if self.panel == Some(Panel::Rules) && panel != Some(Panel::Rules) {
             self.finish_rule_edit();
             self.rule_hover = None;
-            self.last_rule_list_row = None;
+            self.rule_uid = None;
+            self.rule_group_uid = None;
         }
         self.finish_gesture();
         self.finish_stroke();

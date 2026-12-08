@@ -217,7 +217,7 @@ fn field_enum_menu(ui: &mut egui::Ui, defs: &Value) -> Option<FieldTypeChoice> {
                 for def in defs[group].as_array().into_iter().flatten() {
                     empty = false;
                     let name = text(def, "identifier", "Enum");
-                    if ui.button(name).clicked() {
+                    if source_controls::literal_button(ui, name).clicked() {
                         choice = Some(FieldTypeChoice::Type(format!("{prefix}.{name}")));
                     }
                 }
@@ -362,14 +362,7 @@ impl EditorApp {
                                             )
                                         });
                                         if response.clicked() {
-                                            self.clipboard_focus(
-                                                ui.ctx(),
-                                                ClipTarget::Field {
-                                                    owner,
-                                                    uid: Some(uid),
-                                                },
-                                            );
-                                            self.field_uid = Some(uid);
+                                            self.select_field_definition(ui.ctx(), owner, uid);
                                         }
                                         field_type_badge(ui, kind, field["isArray"] == true);
                                         source_definition_menu(
@@ -423,29 +416,19 @@ fn field_display_select<'a>(
     value: &mut &'a str,
     options: impl Iterator<Item = (&'a str, &'a str)> + Clone,
 ) {
-    let label = options
-        .clone()
-        .find(|(key, _)| key == value)
-        .or_else(|| options.clone().next())
-        .map_or("", |(_, label)| label);
-    ui.allocate_ui_with_layout(
-        egui::vec2(width, FIELD_SELECT_HEIGHT),
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            ui.set_max_width(width);
-            source_controls::form_combo(id)
-                .selected_text(
-                    RichText::new(locale::tr(ui, label)).font(theme::TextRole::FormValue.font()),
-                )
-                .width(width)
-                .truncate()
-                .show_ui(ui, |ui| {
-                    for (key, label) in options {
-                        ui.selectable_value(value, key, locale::tr(ui, label));
-                    }
-                });
-        },
-    );
+    if let Some(next) = ui
+        .allocate_ui_with_layout(
+            egui::vec2(width, FIELD_SELECT_HEIGHT),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_max_width(width);
+                source_controls::form_choice(ui, id, FIELD_SELECT_HEIGHT, value, options)
+            },
+        )
+        .inner
+    {
+        *value = next;
+    }
 }
 
 impl EditorApp {
@@ -461,7 +444,7 @@ impl EditorApp {
         let public = text(def, "__type", "Int");
         let kind = public.trim_start_matches("Array<").trim_end_matches('>');
         let array = def["isArray"] == true;
-        source_controls::form_row_wrapped(ui, "Type", "Type", FIELD_LABEL_WIDTH, |ui| {
+        source_controls::form_row(ui, "Type", "Type", FIELD_LABEL_WIDTH, |ui| {
             ui.spacing_mut().item_spacing.x = 0.;
             ui.spacing_mut().button_padding.x = 4.;
             let type_width = (ui.available_width() - 73.).max(40.);
@@ -508,7 +491,7 @@ impl EditorApp {
                     .flatten()
                     .any(|def| def["uid"] == owner && def["exportToToc"] == true)
             });
-            source_controls::form_row_wrapped(
+            source_controls::form_row(
                 ui,
                 "Export to ToC",
                 "exportToToc",
@@ -546,7 +529,7 @@ impl EditorApp {
                 _ => "Default value",
             };
             if let Some(value) =
-                source_controls::form_row_wrapped(ui, label, label, FIELD_LABEL_WIDTH, |ui| {
+                source_controls::form_row(ui, label, label, FIELD_LABEL_WIDTH, |ui| {
                     if matches!(kind, "Int" | "Float") {
                         let current = def["defaultOverride"]["params"][0]
                             .as_number()
@@ -581,7 +564,7 @@ impl EditorApp {
             }
         }
         if matches!(kind, "Int" | "Float") {
-            source_controls::form_row_wrapped(ui, "Limits", "Limits", FIELD_LABEL_WIDTH, |ui| {
+            source_controls::form_row(ui, "Limits", "Limits", FIELD_LABEL_WIDTH, |ui| {
                 ui.spacing_mut().item_spacing.x = 4.;
                 let width = ((ui.available_width() - 24.) / 2.).max(40.);
                 for key in ["min", "max"] {
@@ -621,48 +604,37 @@ impl EditorApp {
             properties.push(P("regex", "Regex check", W::Text));
         }
         if kind == "Multilines" {
-            let previous = def["textLanguageMode"].as_str().map(str::to_owned);
-            let mut language = previous.clone();
-            source_controls::form_row_wrapped(
+            let current = text(def, "textLanguageMode", "");
+            source_controls::form_row(
                 ui,
-                "Language",
+                "Syntax highlighting",
                 "textLanguageMode",
                 FIELD_LABEL_WIDTH,
                 |ui| {
-                    source_controls::form_combo(("field-language", uid))
-                        .selected_text(
-                            RichText::new(locale::tr(
-                                ui,
-                                language.as_deref().unwrap_or("Plain text"),
-                            ))
-                            .font(theme::TextRole::FormValue.font()),
-                        )
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut language, None, locale::tr(ui, "Plain text"));
-                            for (mode, label) in [
-                                ("LangJson", "JSON"),
-                                ("LangXml", "XML/HTML"),
-                                ("LangMarkdown", "Markdown"),
-                                ("LangRuby", "Ruby"),
-                                ("LangPython", "Python"),
-                                ("LangHaxe", "Haxe"),
-                                ("LangJS", "Javascript"),
-                                ("LangLua", "Lua"),
-                                ("LangC", "C/C++/C#"),
-                                ("LangLog", "Log file"),
-                            ] {
-                                ui.selectable_value(
-                                    &mut language,
-                                    Some(mode.to_owned()),
-                                    locale::tr(ui, label),
-                                );
-                            }
-                        });
+                    if let Some(mode) = source_controls::form_choice(
+                        ui,
+                        ("field-language", uid),
+                        FIELD_SELECT_HEIGHT,
+                        current,
+                        [
+                            ("", "Plain text"),
+                            ("LangJson", "JSON"),
+                            ("LangXml", "XML/HTML"),
+                            ("LangMarkdown", "Markdown"),
+                            ("LangRuby", "Ruby"),
+                            ("LangPython", "Python"),
+                            ("LangHaxe", "Haxe"),
+                            ("LangJS", "Javascript"),
+                            ("LangLua", "Lua"),
+                            ("LangC", "C/C++/C#"),
+                            ("LangLog", "Log file"),
+                        ]
+                        .into_iter(),
+                    ) {
+                        patch["textLanguageMode"] = json!((!mode.is_empty()).then_some(mode));
+                    }
                 },
             );
-            if language != previous {
-                patch["textLanguageMode"] = language.map(Value::String).unwrap_or(Value::Null);
-            }
         }
         let mut specs = def.clone();
         if kind == "FilePath" {
@@ -702,109 +674,95 @@ impl EditorApp {
             } else {
                 "Is optional"
             };
-            source_controls::form_row_wrapped(
-                ui,
-                optional_label,
-                "canBeNull",
-                FIELD_LABEL_WIDTH,
-                |ui| {
-                    let mut optional = def["canBeNull"] == true;
-                    if ui
-                        .add_enabled_ui(tile.is_null(), |ui| source_checkbox(ui, &mut optional, ""))
-                        .inner
-                        .changed()
-                    {
-                        patch["canBeNull"] = json!(optional);
-                    }
-                },
-            );
-            source_controls::form_row_wrapped(
-                ui,
-                "Tileset",
-                "tilesetUid",
-                FIELD_LABEL_WIDTH,
-                |ui| {
-                    let placeholder = locale::tr(ui, "-- Pick a tileset --");
-                    let mut candidates = Vec::new();
-                    if atlas.is_none() {
-                        candidates.push((None, placeholder));
-                    }
-                    candidates.extend(
-                        self.project.as_ref().unwrap().json["defs"]["tilesets"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter_map(|tileset| {
-                                Some((
-                                    Some(tileset["uid"].as_i64()?),
-                                    tileset["identifier"].as_str()?,
-                                ))
-                            }),
-                    );
-                    let options: Vec<_> =
-                        candidates.iter().map(|(_, label)| (*label, None)).collect();
-                    let current = candidates.iter().position(|(id, _)| *id == atlas);
-                    let title = current.map_or("", |index| options[index].0);
-                    let appearance = if atlas.is_none() {
-                        source_controls::FormSelectAppearance::Required
-                    } else {
-                        source_controls::FormSelectAppearance::Normal
-                    };
-                    let width = if bound {
-                        ui.available_width() * 0.5
-                    } else {
-                        ui.available_width()
-                    };
-                    let selected = ui
-                        .allocate_ui_with_layout(
-                            egui::vec2(width, 29.),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| {
-                                source_controls::form_select(
-                                    ui,
-                                    ("field-tile-atlas", uid),
-                                    29.,
-                                    &options,
-                                    current,
-                                    title,
-                                    appearance,
-                                )
-                            },
-                        )
-                        .inner;
-                    if let Some(index) = selected.filter(|i| Some(*i) != current) {
-                        patch["tilesetUid"] = json!(candidates[index].0);
-                    }
-                    if bound {
-                        ui.weak(locale::tr(ui, "Default:"));
-                        tile_default_edit = ui
-                            .push_id(("field-default-tile", uid), |ui| {
-                                self.value_tile_thumbnail(ui, atlas, &tile, true, false)
-                            })
-                            .inner;
-                        if !tile.is_null() {
-                            let image = egui::Image::new(egui::include_image!(
-                                "../../assets/icons/clear.svg"
+            source_controls::form_row(ui, optional_label, "canBeNull", FIELD_LABEL_WIDTH, |ui| {
+                let mut optional = def["canBeNull"] == true;
+                if ui
+                    .add_enabled_ui(tile.is_null(), |ui| source_checkbox(ui, &mut optional, ""))
+                    .inner
+                    .changed()
+                {
+                    patch["canBeNull"] = json!(optional);
+                }
+            });
+            source_controls::form_row(ui, "Tileset", "tilesetUid", FIELD_LABEL_WIDTH, |ui| {
+                let placeholder = locale::tr(ui, "-- Pick a tileset --");
+                let mut candidates = Vec::new();
+                if atlas.is_none() {
+                    candidates.push((None, placeholder));
+                }
+                candidates.extend(
+                    self.project.as_ref().unwrap().json["defs"]["tilesets"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|tileset| {
+                            Some((
+                                Some(tileset["uid"].as_i64()?),
+                                tileset["identifier"].as_str()?,
                             ))
-                            .fit_to_exact_size(Vec2::splat(18.));
-                            if source_controls::add_sized_button(
+                        }),
+                );
+                let options: Vec<_> = candidates.iter().map(|(_, label)| (*label, None)).collect();
+                let current = candidates.iter().position(|(id, _)| *id == atlas);
+                let title = current.map_or("", |index| options[index].0);
+                let appearance = if atlas.is_none() {
+                    source_controls::FormSelectAppearance::Required
+                } else {
+                    source_controls::FormSelectAppearance::Normal
+                };
+                let width = if bound {
+                    ui.available_width() * 0.5
+                } else {
+                    ui.available_width()
+                };
+                let selected = ui
+                    .allocate_ui_with_layout(
+                        egui::vec2(width, 29.),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            source_controls::form_select(
                                 ui,
-                                egui::vec2(42., 35.),
-                                egui::Button::image(image).fill(theme::LIGHT),
+                                ("field-tile-atlas", uid),
+                                29.,
+                                &options,
+                                current,
+                                title,
+                                appearance,
                             )
-                            .action_tooltip(locale::tr(ui, "Clear default value"))
-                            .clicked()
-                            {
-                                tile_default_edit = Some(Value::Null);
-                            }
+                        },
+                    )
+                    .inner;
+                if let Some(index) = selected.filter(|i| Some(*i) != current) {
+                    patch["tilesetUid"] = json!(candidates[index].0);
+                }
+                if bound {
+                    ui.weak(locale::tr(ui, "Default:"));
+                    tile_default_edit = ui
+                        .push_id(("field-default-tile", uid), |ui| {
+                            self.value_tile_thumbnail(ui, atlas, &tile, true, false)
+                        })
+                        .inner;
+                    if !tile.is_null() {
+                        let image =
+                            egui::Image::new(egui::include_image!("../../assets/icons/clear.svg"))
+                                .fit_to_exact_size(Vec2::splat(18.));
+                        if source_controls::add_sized_button(
+                            ui,
+                            egui::vec2(42., 35.),
+                            egui::Button::image(image).fill(theme::LIGHT),
+                        )
+                        .action_tooltip(locale::tr(ui, "Clear default value"))
+                        .clicked()
+                        {
+                            tile_default_edit = Some(Value::Null);
                         }
                     }
-                },
-            );
+                }
+            });
         }
         if kind == "EntityRef" {
             let policy = text(def, "allowedRefs", "OnlySame");
-            source_controls::form_row_wrapped(
+            source_controls::form_row(
                 ui,
                 "Reference options",
                 "Reference options",
@@ -838,14 +796,14 @@ impl EditorApp {
                     });
                 },
             );
-            source_controls::form_row_wrapped(
+            source_controls::form_row(
                 ui,
                 "Allowed references",
                 "allowedRefs",
                 FIELD_LABEL_WIDTH,
                 |ui| {
                     ui.vertical(|ui| {
-                        use source_controls::{searchable_select_button, searchable_select_popup};
+                        use source_controls::searchable_select;
                         let project = self.project.as_ref().unwrap();
                         let entities = project.json["defs"]["entities"].as_array().unwrap();
                         let owner_name = entities
@@ -861,8 +819,7 @@ impl EditorApp {
                             same.as_str(),
                             locale::tr(ui, "Any entity with one of the specified tags"),
                             locale::tr(ui, "Only a specific Entity"),
-                        ]
-                        .map(|label| (label, Color32::TRANSPARENT));
+                        ];
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.;
                             let current = policies
@@ -875,10 +832,11 @@ impl EditorApp {
                             } else {
                                 width
                             };
-                            let button = searchable_select_button(ui, width, options[current].0);
-                            if let Some((index, _)) = searchable_select_popup(
-                                &button,
-                                ui.make_persistent_id(("field-reference-policy", uid)),
+                            if let Some((index, _)) = searchable_select(
+                                ui,
+                                ("field-reference-policy", uid),
+                                width,
+                                options[current],
                                 current,
                                 &options,
                             )
@@ -896,22 +854,20 @@ impl EditorApp {
                             if policy == "OnlySpecificEntity" {
                                 let options: Vec<_> = entities
                                     .iter()
-                                    .map(|entity| {
-                                        (text(entity, "identifier", "Entity"), Color32::TRANSPARENT)
-                                    })
+                                    .map(|entity| text(entity, "identifier", "Entity"))
                                     .collect();
                                 let current = entities.iter().position(|entity| {
                                     entity["uid"] == def["allowedRefsEntityUid"]
                                 });
                                 let title = current.map_or_else(
                                     || locale::tr(ui, "Choose entity"),
-                                    |index| options[index].0,
+                                    |index| options[index],
                                 );
-                                let button =
-                                    searchable_select_button(ui, ui.available_width(), title);
-                                if let Some((index, _)) = searchable_select_popup(
-                                    &button,
-                                    ui.make_persistent_id(("field-reference-type", uid)),
+                                if let Some((index, _)) = searchable_select(
+                                    ui,
+                                    ("field-reference-type", uid),
+                                    ui.available_width(),
+                                    title,
                                     current.unwrap_or(0),
                                     &options,
                                 )
@@ -938,7 +894,7 @@ impl EditorApp {
         }
         if array {
             use source_controls::{NumberStyle, number_input_sized};
-            source_controls::form_row_wrapped(
+            source_controls::form_row(
                 ui,
                 "Array length",
                 "arrayMinLength",
@@ -1107,7 +1063,7 @@ impl EditorApp {
                 | "RefLinkBetweenCenters"
         );
         let color = !matches!(current, "Hidden" | "EntityTile" | "LevelTile");
-        source_controls::form_row_wrapped_sized(
+        source_controls::form_row_sized(
             ui,
             "Display in editor",
             "editorDisplayMode",
@@ -1258,7 +1214,7 @@ impl EditorApp {
             patch["editorDisplayMode"] = json!(mode);
         }
         if number {
-            source_controls::form_row_wrapped(
+            source_controls::form_row(
                 ui,
                 "Prefix/suffix",
                 "editorTextPrefix",
@@ -1310,7 +1266,7 @@ impl EditorApp {
             ),
         ] {
             if visible {
-                source_controls::form_row_wrapped(ui, label, key, FIELD_LABEL_WIDTH, |ui| {
+                source_controls::form_row(ui, label, key, FIELD_LABEL_WIDTH, |ui| {
                     let mut checked = def[key].as_bool().unwrap_or(false);
                     if ui
                         .add_enabled_ui(enabled, |ui| source_checkbox(ui, &mut checked, ""))
@@ -1463,7 +1419,7 @@ impl EditorApp {
                 if let Some(uid) = self.edit("Field created", |p| {
                     p.add_field_definition(owner, &name, &kind, array)
                 }) {
-                    self.field_uid = Some(uid);
+                    self.select_field_definition(ctx, owner, uid);
                     open = false;
                 }
             }

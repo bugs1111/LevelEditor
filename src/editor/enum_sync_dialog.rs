@@ -57,47 +57,49 @@ impl PendingSync {
             },
             &[("key", key)],
         );
-        let rename = |ui: &egui::Ui, target: &str| {
-            locale::format(
+        let prompt = locale::tr(ui, "-- Choose an action --");
+        let mut choices = vec![(None, prompt.to_owned())];
+        for target in options {
+            let label = locale::format(
                 ui,
                 "Rename {name} ➜ {target}",
                 &[("name", name), ("target", target)],
-            )
+            );
+            choices.push((Some(SyncAction::Rename(target.to_owned())), label));
+        }
+        choices.push((Some(SyncAction::Remove), remove));
+        let current = choices
+            .iter()
+            .position(|(action, _)| action.as_ref() == self.actions.get(key))
+            .unwrap_or(0);
+        let rows: Vec<_> = choices
+            .iter()
+            .map(|(_, label)| (label.as_str(), None))
+            .collect();
+        let appearance = if current == 0 {
+            source_controls::FormSelectAppearance::Required
+        } else {
+            source_controls::FormSelectAppearance::Normal
         };
-        let prompt = locale::tr(ui, "-- Choose an action --");
-        let mut choice = self.actions.get(key).cloned();
-        let summary = match &choice {
-            Some(SyncAction::Rename(target)) => rename(ui, target),
-            Some(SyncAction::Remove) => remove.clone(),
-            None => prompt.to_owned(),
-        };
-        let text = RichText::new(summary)
-            .font(theme::TextRole::FormValue.font())
-            .color(if choice.is_none() {
-                theme::TEXT.gamma_multiply(0.6)
+        let width = ui.available_width().clamp(90., 348.);
+        let picked = ui
+            .scope(|ui| {
+                ui.set_width(width);
+                source_controls::form_select(
+                    ui,
+                    ("enum-sync-action", key),
+                    29.,
+                    &rows,
+                    Some(current),
+                    rows[current].0,
+                    appearance,
+                )
+            })
+            .inner;
+        if let Some(i) = picked.filter(|&i| i != current) {
+            if let Some(action) = choices[i].0.take() {
+                self.actions.insert(key.to_owned(), action);
             } else {
-                Color32::WHITE
-            });
-        source_controls::form_combo(("enum-sync-action", key))
-            .width(ui.available_width().clamp(90., 348.))
-            .selected_text(text)
-            .show_ui(ui, |ui| {
-                ui.style_mut().override_font_id = Some(theme::TextRole::FormValue.font());
-                ui.selectable_value(&mut choice, None, prompt);
-                for target in options {
-                    ui.selectable_value(
-                        &mut choice,
-                        Some(SyncAction::Rename(target.to_owned())),
-                        rename(ui, target),
-                    );
-                }
-                ui.selectable_value(&mut choice, Some(SyncAction::Remove), remove);
-            });
-        match choice {
-            Some(choice) => {
-                self.actions.insert(key.to_owned(), choice);
-            }
-            None => {
                 self.actions.remove(key);
             }
         }
@@ -477,26 +479,15 @@ impl EditorApp {
             .backdrop_color(Color32::from_black_alpha(140))
             .show(ctx, |ui| {
                 let message = locale::tr(ui, "WARNING: removing this external enum will also remove ALL the external enums from the same source! Please note that this will also affect all Entities using any of these enums in ALL levels.");
-                let width = project_dialogs::confirmation_prompt(ui, message);
-                ui.horizontal(|ui| {
-                    let size = egui::vec2((width - 2.) / 2., 35.);
-                    let confirm = project_dialogs::button(ui, "CONFIRM", size, false, 13.333).clicked();
-                    let cancel = project_dialogs::button(ui, "CANCEL", size, true, 13.333).clicked();
-                    (confirm, cancel)
-                }).inner
+                project_dialogs::confirm_cancel_prompt(ui, message)
             });
         let (confirm, cancel) = modal.inner;
         if confirm {
             let filename = source.rsplit(['/', '\\']).next().unwrap_or(&source);
-            if self
-                .edit_recoverable(
-                    &locale::format_ctx(ctx, "{name} enums deleted", &[("name", filename)]),
-                    |project| project.remove_external_enum_source(&source),
-                )
-                .is_some()
-            {
-                self.definition_uid = None;
-            }
+            self.edit_recoverable(
+                &locale::format_ctx(ctx, "{name} enums deleted", &[("name", filename)]),
+                |project| project.remove_external_enum_source(&source),
+            );
         } else if !cancel && !modal.should_close() {
             self.pending_enum_removal = Some(source);
         }

@@ -168,6 +168,559 @@ fn header_controls_do_not_change_the_panel_body_position() {
     });
 }
 
+fn command_key(key: Key, pressed: bool) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    }
+}
+
+fn copied_uid(out: &egui::FullOutput) -> Option<i64> {
+    out.platform_output.commands.iter().find_map(|cmd| {
+        let egui::OutputCommand::CopyText(raw) = cmd else {
+            return None;
+        };
+        ldtk_core::clipboard::ClipboardData::decode(raw)
+            .unwrap()
+            .value["uid"]
+            .as_i64()
+    })
+}
+
+#[test]
+fn field_clipboard_shortcuts_follow_the_highlighted_duplicate() {
+    for panel in [Panel::Entities, Panel::Fields] {
+        let mut project = Project::new();
+        let owner =
+            (panel == Panel::Entities).then(|| project.add_entity_def("Item", 16, 16).unwrap());
+        let original = project
+            .add_field_definition(owner, "Count", "Int", false)
+            .unwrap();
+        let mut app = EditorApp::empty();
+        app.set_project(project);
+        app.show_panel(Some(panel));
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        draw_select_panel(&mut app, &ctx, vec![]);
+        click_form_label(&mut app, &ctx, "Count");
+        let out = draw_select_panel(
+            &mut app,
+            &ctx,
+            vec![
+                command_key(Key::D, true),
+                command_key(Key::D, false),
+                egui::Event::Copy,
+            ],
+        );
+        let selected = app.field_uid.unwrap();
+        assert_ne!(selected, original, "{panel:?}");
+        assert_eq!(copied_uid(&out), Some(selected), "{panel:?}");
+        let cut = draw_select_panel(&mut app, &ctx, vec![egui::Event::Cut]);
+        assert_eq!(copied_uid(&cut), Some(selected));
+        let project = app.project.as_ref().unwrap();
+        assert!(project.copy_field_definition(original).is_ok());
+        assert!(project.copy_field_definition(selected).is_err());
+        assert_eq!(app.field_uid, Some(original));
+        if let Some(parent) = owner {
+            click_form_label(&mut app, &ctx, "Item");
+            let out = draw_select_panel(&mut app, &ctx, vec![egui::Event::Copy]);
+            assert_eq!(copied_uid(&out), Some(parent));
+        }
+    }
+}
+
+#[test]
+fn field_clipboard_shortcuts_use_level_fields_after_leaving_an_entity() {
+    let mut project = Project::new();
+    let parent = project.add_entity_def("Item", 16, 16).unwrap();
+    let keep = project
+        .add_field_definition(Some(parent), "Count", "Int", false)
+        .unwrap();
+    let level = project
+        .add_field_definition(None, "Weather", "String", false)
+        .unwrap();
+    let mut app = EditorApp::empty();
+    app.set_project(project);
+    app.show_panel(Some(Panel::Entities));
+    let ctx = egui::Context::default();
+    theme::configure(&ctx);
+    draw_select_panel(&mut app, &ctx, vec![]);
+    click_form_label(&mut app, &ctx, "Count");
+    assert_eq!(app.field_uid, Some(keep));
+    app.show_panel(Some(Panel::Level));
+    draw_select_panel(&mut app, &ctx, vec![]);
+    click_form_label(&mut app, &ctx, "EDIT CUSTOM FIELDS");
+    assert_eq!(app.panel, Some(Panel::Fields));
+    draw_select_panel(&mut app, &ctx, vec![]);
+    assert_eq!(app.field_uid, Some(level));
+    let cut = draw_select_panel(&mut app, &ctx, vec![egui::Event::Cut]);
+    assert_eq!(copied_uid(&cut), Some(level));
+    let project = app.project.as_ref().unwrap();
+    assert!(project.copy_field_definition(keep).is_ok());
+    assert!(project.copy_field_definition(level).is_err());
+}
+
+fn rule_clipboard_panel() -> (EditorApp, egui::Context, i64, i64, i64) {
+    let mut project = Project::new();
+    let layer = project.add_layer("Ground", "IntGrid", 16).unwrap();
+    let atlas = project.ensure_embedded_icons().unwrap();
+    project.assign_tileset(layer, atlas).unwrap();
+    let group = project.add_auto_rule_group(layer, "Terrain").unwrap();
+    let rule = project.add_auto_rule(layer, group, 1).unwrap();
+    let mut app = EditorApp::empty();
+    app.set_project(project);
+    app.show_panel(Some(Panel::Rules));
+    let ctx = egui::Context::default();
+    theme::configure(&ctx);
+    draw_select_panel(&mut app, &ctx, vec![]);
+    (app, ctx, layer, group, rule)
+}
+
+#[test]
+fn rule_group_menu_selects_its_target_without_collapsing_or_editing_it() {
+    for (button, pos) in [
+        (egui::PointerButton::Primary, egui::pos2(333., 195.)),
+        (egui::PointerButton::Secondary, egui::pos2(120., 195.)),
+    ] {
+        let (mut app, ctx, layer, group, rule) = rule_clipboard_panel();
+        click_form_at(&mut app, &ctx, egui::pos2(135., 241.));
+        assert_eq!(app.rule_uid, Some(rule));
+        for pressed in [true, false] {
+            draw_select_panel(
+                &mut app,
+                &ctx,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ],
+            );
+        }
+        assert!(egui::Popup::is_any_open(&ctx), "{button:?}");
+        press_form_keys(&mut app, &ctx, &[Key::Escape]);
+        assert!(!egui::Popup::is_any_open(&ctx));
+        assert_eq!(app.panel, Some(Panel::Rules));
+        assert!(app.open_rule_groups.contains(&(layer, group)));
+        assert!(!app.dirty);
+        let out = draw_select_panel(&mut app, &ctx, vec![egui::Event::Copy]);
+        assert_eq!(copied_uid(&out), Some(group), "{button:?} group menu");
+    }
+}
+
+#[test]
+fn rule_menu_opened_from_the_keyboard_selects_that_rule() {
+    let (mut app, ctx, _layer, _group, rule) = rule_clipboard_panel();
+    let menu_pos = egui::pos2(325., 244.);
+    for _ in 0..48 {
+        press_form_keys(&mut app, &ctx, &[Key::Tab]);
+        draw_select_panel(
+            &mut app,
+            &ctx,
+            vec![egui::Event::Key {
+                key: Key::Tab,
+                physical_key: None,
+                pressed: false,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+        );
+        if ctx
+            .memory(|m| m.focused())
+            .and_then(|id| ctx.read_response(id))
+            .is_some_and(|r| r.rect.width() < 40. && r.rect.contains(menu_pos))
+        {
+            break;
+        }
+    }
+    press_form_keys(&mut app, &ctx, &[Key::Enter]);
+    assert!(
+        egui::Popup::is_any_open(&ctx),
+        "open the rule menu by keyboard"
+    );
+    assert_eq!(app.rule_uid, Some(rule));
+    assert!(!app.dirty);
+    press_form_keys(&mut app, &ctx, &[Key::Escape]);
+    let out = draw_select_panel(&mut app, &ctx, vec![egui::Event::Copy]);
+    assert_eq!(copied_uid(&out), Some(rule));
+}
+
+#[test]
+fn rule_clipboard_shortcuts_follow_the_outlined_rule_and_never_cut_its_parent() {
+    let (mut app, ctx, layer, group, original) = rule_clipboard_panel();
+    click_form_at(&mut app, &ctx, egui::pos2(135., 241.));
+    let out = draw_select_panel(&mut app, &ctx, vec![egui::Event::Copy]);
+    assert_eq!(
+        copied_uid(&out),
+        Some(original),
+        "copy from the outlined rule row"
+    );
+    let out = draw_select_panel(
+        &mut app,
+        &ctx,
+        vec![
+            command_key(Key::D, true),
+            command_key(Key::D, false),
+            egui::Event::Cut,
+        ],
+    );
+    let cut = copied_uid(&out).expect("cut the new rule");
+    assert_ne!(cut, original);
+    let project = app.project.as_ref().unwrap();
+    assert!(project.copy_auto_rule(layer, group, Some(original)).is_ok());
+    assert!(project.copy_auto_rule(layer, group, Some(cut)).is_err());
+    let before = project.json.clone();
+    let out = draw_select_panel(&mut app, &ctx, vec![egui::Event::Cut]);
+    assert_eq!(copied_uid(&out), None);
+    assert_eq!(app.project.as_ref().unwrap().json, before);
+}
+
+#[test]
+fn rule_clipboard_shortcuts_cut_the_pasted_group_and_can_restore_an_empty_list() {
+    let (mut app, ctx, layer, original, _) = rule_clipboard_panel();
+    click_form_label(&mut app, &ctx, "Terrain");
+    let raw = app
+        .project
+        .as_ref()
+        .unwrap()
+        .copy_auto_rule(layer, original, None)
+        .unwrap()
+        .encode("1.5.4")
+        .unwrap();
+    draw_select_panel(&mut app, &ctx, vec![egui::Event::Paste(raw.clone())]);
+    let pasted = app.rule_group_uid.unwrap();
+    assert_ne!(pasted, original);
+    let out = draw_select_panel(&mut app, &ctx, vec![egui::Event::Cut]);
+    assert_eq!(copied_uid(&out), Some(pasted));
+    assert!(
+        app.project
+            .as_ref()
+            .unwrap()
+            .copy_auto_rule(layer, original, None)
+            .is_ok()
+    );
+    click_form_label(&mut app, &ctx, "Terrain");
+    let out = draw_select_panel(&mut app, &ctx, vec![egui::Event::Cut]);
+    assert_eq!(copied_uid(&out), Some(original));
+    draw_select_panel(&mut app, &ctx, vec![egui::Event::Paste(raw)]);
+    let groups = &app.project.as_ref().unwrap().layer_def(layer).unwrap()["autoRuleGroups"];
+    assert_eq!(groups.as_array().unwrap().len(), 1);
+    assert_eq!(groups[0]["uid"].as_i64(), app.rule_group_uid);
+    assert_eq!(groups[0]["rules"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn rule_clipboard_shortcuts_resolve_the_selected_rule_after_a_group_move_and_undo() {
+    let (mut app, ctx, layer, original_group, rule) = rule_clipboard_panel();
+    click_form_at(&mut app, &ctx, egui::pos2(135., 241.));
+    let dest = app
+        .edit("Create group", |p| p.add_auto_rule_group(layer, "Moved"))
+        .unwrap();
+    app.edit("Rule moved", |p| {
+        p.move_auto_rule_to_group(layer, original_group, dest, rule, 0)
+    })
+    .unwrap();
+    let out = draw_select_panel(&mut app, &ctx, vec![egui::Event::Copy]);
+    assert_eq!(copied_uid(&out), Some(rule));
+    assert!(app.history.undo(app.project.as_mut().unwrap()));
+    let out = draw_select_panel(&mut app, &ctx, vec![egui::Event::Cut]);
+    assert_eq!(copied_uid(&out), Some(rule));
+    let project = app.project.as_ref().unwrap();
+    assert!(
+        project
+            .copy_auto_rule(layer, original_group, Some(rule))
+            .is_err()
+    );
+    assert!(project.copy_auto_rule(layer, original_group, None).is_ok());
+    assert!(project.copy_auto_rule(layer, dest, None).is_ok());
+}
+
+#[test]
+fn enum_clipboard_shortcuts_copy_and_cut_the_selected_duplicate() {
+    let mut project = Project::new();
+    let original = project.add_enum_definition("Weather", &["Rain"]).unwrap();
+    let mut app = EditorApp::empty();
+    app.set_project(project);
+    app.show_panel(Some(Panel::Enums));
+    let ctx = egui::Context::default();
+    theme::configure(&ctx);
+    draw_select_panel(&mut app, &ctx, vec![]);
+    click_form_label(&mut app, &ctx, "Weather");
+    let out = draw_select_panel(
+        &mut app,
+        &ctx,
+        vec![
+            command_key(Key::D, true),
+            command_key(Key::D, false),
+            egui::Event::Copy,
+        ],
+    );
+    let selected = app.definition_uid.unwrap();
+    assert_ne!(selected, original);
+    assert_eq!(
+        copied_uid(&out),
+        Some(selected),
+        "copy in the same input frame"
+    );
+    let cut = draw_select_panel(
+        &mut app,
+        &ctx,
+        vec![command_key(Key::X, true), egui::Event::Cut],
+    );
+    assert_eq!(copied_uid(&cut), Some(selected), "cut in the next frame");
+    let defs = app.project.as_ref().unwrap().json["defs"]["enums"]
+        .as_array()
+        .unwrap();
+    assert_eq!(defs.len(), 1);
+    assert_eq!(defs[0]["uid"], original);
+    draw_select_panel(&mut app, &ctx, vec![command_key(Key::D, true)]);
+    assert_eq!(app.status, "Duplicate created");
+}
+
+#[test]
+fn enum_clipboard_shortcuts_paste_into_the_local_list_with_an_external_row_selected() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("External.json");
+    std::fs::write(&path, r#"{"Imported":["Lake"]}"#).unwrap();
+    let mut project = Project::new();
+    project.path = Some(dir.path().join("Project.ldtk"));
+    let local = project.add_enum_definition("Weather", &["Rain"]).unwrap();
+    project.sync_external_enums(&path).unwrap();
+    let before = project.json["defs"].clone();
+    let paste = project
+        .copy_definition("enums", local)
+        .unwrap()
+        .encode("1.5.4")
+        .unwrap();
+    let mut app = EditorApp::empty();
+    app.set_project(project);
+    app.show_panel(Some(Panel::Enums));
+    let ctx = egui::Context::default();
+    theme::configure(&ctx);
+    draw_select_panel(&mut app, &ctx, vec![]);
+    click_form_label(&mut app, &ctx, "Imported");
+    assert_eq!(
+        app.definition_uid,
+        before["externalEnums"][0]["uid"].as_i64()
+    );
+    let cut = draw_select_panel(&mut app, &ctx, vec![egui::Event::Cut]);
+    assert!(!app.status_error, "{}", app.status);
+    assert!(
+        !cut.platform_output
+            .commands
+            .iter()
+            .any(|cmd| matches!(cmd, egui::OutputCommand::CopyText(_)))
+    );
+    assert_eq!(app.project.as_ref().unwrap().json["defs"], before);
+    draw_select_panel(&mut app, &ctx, vec![egui::Event::Paste(paste)]);
+    assert_eq!(app.status, "Definition pasted");
+    let defs = &app.project.as_ref().unwrap().json["defs"];
+    assert_eq!(defs["externalEnums"], before["externalEnums"]);
+    assert_eq!(defs["enums"][0]["uid"], local);
+    assert_eq!(defs["enums"][1]["values"], before["enums"][0]["values"]);
+    assert_eq!(app.definition_uid, defs["enums"][1]["uid"].as_i64());
+}
+
+#[test]
+fn external_enum_sidebar_reveals_only_shortened_names_on_hover() {
+    let filename = "Northern_Harbor_Waterfall_Background_Seasonal_Weather_Types.json";
+    let identifier = "Northern_Harbor_Waterfall_Background_Seasonal_Weather_Type";
+    let dir = tempfile::tempdir().unwrap();
+    let relative_path = format!("data/{filename}");
+    let path = dir.path().join(&relative_path);
+    std::fs::create_dir(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        json!({(identifier):["Rain"],"Biome":["Lake"]}).to_string(),
+    )
+    .unwrap();
+    let mut project = Project::new();
+    project.path = Some(dir.path().join("Map.ldtk"));
+    project.sync_external_enums(&path).unwrap();
+    let uid = project.json["defs"]["externalEnums"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["identifier"] == identifier)
+        .unwrap()["uid"]
+        .as_i64()
+        .unwrap();
+    let mut app = EditorApp::empty();
+    app.set_project(project);
+    app.show_panel(Some(Panel::Enums));
+    let ctx = egui::Context::default();
+    theme::configure(&ctx);
+    ctx.style_mut(|s| {
+        s.interaction.tooltip_delay = 0.;
+        s.animation_time = 0.;
+    });
+    draw_select_panel(&mut app, &ctx, vec![]);
+    for (label, tip, shortened) in [
+        (filename, relative_path.as_str(), true),
+        ("Biome", "Biome", false),
+        (identifier, identifier, true),
+    ] {
+        let out = draw_select_panel(&mut app, &ctx, vec![egui::Event::PointerGone]);
+        let caption = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => Some(t),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(caption.galley.elided, shortened, "{label}");
+        let pos = caption.pos + egui::vec2(6., caption.galley.size().y / 2.);
+        draw_select_panel(&mut app, &ctx, vec![egui::Event::PointerMoved(pos)]);
+        draw_select_panel(&mut app, &ctx, vec![]);
+        let hovered = draw_select_panel(&mut app, &ctx, vec![]);
+        let copies = hovered.shapes.iter().filter(|s| {
+            matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == tip && !t.galley.elided)
+        }).count();
+        assert_eq!(copies, 1, "expected a full name once on hover: {label}");
+        if label == identifier {
+            click_form_at(&mut app, &ctx, pos);
+        }
+    }
+    assert_eq!(app.definition_uid, Some(uid));
+}
+
+#[test]
+fn definition_search_reveals_folded_local_and_external_matches_then_restores_groups() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Values.json");
+    std::fs::write(&path, r#"{"ImportedValue":["One"]}"#).unwrap();
+    let mut project = Project::new();
+    project.path = Some(dir.path().join("Project.ldtk"));
+    project.sync_external_enums(&path).unwrap();
+    let uid = project.add_entity_def("Enemy", 16, 16).unwrap();
+    project
+        .update_entity_definition(uid, &json!({"tags":["actors"]}))
+        .unwrap();
+    for (name, tag) in [("LocalOak", "trees"), ("LocalFern", "plants")] {
+        let uid = project.add_enum_definition(name, &["One"]).unwrap();
+        project
+            .update_enum_definition(uid, &json!({"tags":[tag]}))
+            .unwrap();
+    }
+    let iid = text(&project.json, "iid", "").to_owned();
+    let mut app = EditorApp::empty();
+    app.set_project(project);
+    let folds = json!([
+        {"id":format!("{iid}_entity_tag_actors"),"val":0},
+        {"id":format!("{iid}_enum_tag_trees"),"val":0},
+        {"id":format!("{iid}_externalEnums_tag_Values.json"),"val":0},
+    ]);
+    app.settings.value["uiStates"] = folds.clone();
+
+    let ctx = egui::Context::default();
+    theme::configure(&ctx);
+    for (panel, query, expected, hidden) in [
+        (Panel::Entities, "enemy", "Enemy", "No matches"),
+        (Panel::Entities, "", "ACTORS", "Enemy"),
+        (Panel::Enums, "  LOCAL ", "LocalOak", "ImportedValue"),
+        (Panel::Enums, "imported", "ImportedValue", "No matches"),
+        (Panel::Enums, "missing", "No matches", "LocalFern"),
+        (Panel::Enums, "", "LocalFern", "ImportedValue"),
+        (Panel::Enums, "   ", "TREES", "LocalOak"),
+    ] {
+        let out = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let id =
+                    ui.make_persistent_id(("source-definition-search", panel_kind(panel).unwrap()));
+                ui.data_mut(|d| d.insert_temp(id, query.to_owned()));
+                app.source_sidebar(ui, panel, 330., 720.);
+            });
+        });
+        let visible = |label| {
+            out.shapes
+                .iter()
+                .any(|s| text_center(&s.shape, label).is_some())
+        };
+        assert!(visible(expected), "missing {expected} for {query:?}");
+        assert!(!visible(hidden), "unexpected {hidden} for {query:?}");
+        assert_eq!(app.settings.value["uiStates"], folds);
+    }
+}
+
+#[test]
+fn entity_sidebars_keep_named_groups_independent_of_the_legacy_untagged_preference() {
+    let ctx = egui::Context::default();
+    theme::configure(&ctx);
+    let mut project = Project::new();
+    let layer = project.add_layer("Objects", "Entities", 16).unwrap();
+    let iid = text(&project.json, "iid", "").to_owned();
+    for (name, tags) in [
+        ("Alone", json!([])),
+        ("LiteralNull", json!(["null"])),
+        ("LiteralOther", json!(["Other"])),
+    ] {
+        let uid = project.add_entity_def(name, 16, 16).unwrap();
+        project
+            .update_entity_definition(uid, &json!({"tags":tags}))
+            .unwrap();
+    }
+    let mut app = EditorApp::empty();
+    app.set_project(project);
+    app.settings.value["uiStates"] = json!([
+        {"id":format!("{iid}_entityPalette_{layer}_tag_null"),"val":0},
+        {"id":format!("{iid}_entity_tag_null"),"val":0},
+    ]);
+    for palette in [true, false] {
+        let mut draw = |events| {
+            ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        if palette {
+                            app.library_palette(ctx, ui);
+                        } else {
+                            app.source_sidebar(ui, Panel::Entities, 330., 720.);
+                        }
+                    });
+                },
+            )
+        };
+        let mut out = draw(vec![]);
+        let center = |out: &egui::FullOutput, label: &str| {
+            out.shapes.iter().find_map(|s| text_center(&s.shape, label))
+        };
+        for (toggle, alone, literal_null) in [
+            (None, false, true),
+            (Some(if palette { "null" } else { "NULL" }), false, false),
+            (Some("UNTAGGED"), true, false),
+        ] {
+            if let Some(label) = toggle {
+                let pos = center(&out, label).unwrap();
+                for pressed in [true, false] {
+                    draw(vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: Default::default(),
+                        },
+                    ]);
+                }
+                out = draw(vec![]);
+            }
+            assert_eq!(center(&out, "Alone").is_some(), alone);
+            assert_eq!(center(&out, "LiteralNull").is_some(), literal_null);
+            assert!(center(&out, "LiteralOther").is_some());
+        }
+    }
+}
+
 #[test]
 fn tileset_sidebar_uses_compact_rows_and_orders_untagged_before_named_groups() {
     let ctx = egui::Context::default();
@@ -1169,6 +1722,7 @@ fn numeric_field_can_save_zero_as_an_explicit_default() {
 fn reference_policy_resets_symmetry_and_initializes_a_specific_target() {
     let mut project = Project::new();
     let owner = project.add_entity_def("Door", 16, 16).unwrap();
+    let target = project.add_entity_def("RiverGate", 16, 16).unwrap();
     let uid = project
         .add_field_definition(Some(owner), "Pair", "EntityRef", false)
         .unwrap();
@@ -1203,7 +1757,15 @@ fn reference_policy_resets_symmetry_and_initializes_a_specific_target() {
             );
         }
     };
+    let assert_readable =
+        |app: &mut EditorApp, label: &str| {
+            let output = draw_first_field_definition(app, &ctx, vec![]);
+            assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+            if t.galley.text() == label && t.galley.job.sections[0].format.color.a() == 255
+        )), "menu option {label} should be visible before hovering");
+        };
     click(&mut app, "Only another 'Door's");
+    assert_readable(&mut app, "Any entity");
     draw_first_field_definition(
         &mut app,
         &ctx,
@@ -1224,6 +1786,11 @@ fn reference_policy_resets_symmetry_and_initializes_a_specific_target() {
     assert_eq!(def(&app)["allowedRefs"], "OnlySpecificEntity");
     assert_eq!(def(&app)["allowedRefsEntityUid"], owner);
     assert_eq!(def(&app)["symmetricalRef"], true);
+    click(&mut app, "Door");
+    assert_readable(&mut app, "RiverGate");
+    draw_first_field_definition(&mut app, &ctx, vec![egui::Event::Text("rvg".into())]);
+    click(&mut app, "RiverGate");
+    assert_eq!(def(&app)["allowedRefsEntityUid"], target);
     click(&mut app, "Only a specific Entity");
     click(&mut app, "Any entity");
     assert_eq!(def(&app)["allowedRefs"], "Any");
@@ -1326,6 +1893,582 @@ fn plant_field_uses_the_editor_type_name_and_centers_the_display_row() {
         let name = text_rect("plantType");
         assert!((name.left() - text_rect("Enum.Plants").left()).abs() <= 1.);
     }
+}
+
+fn draw_select_panel(
+    app: &mut EditorApp,
+    ctx: &egui::Context,
+    events: Vec<egui::Event>,
+) -> egui::FullOutput {
+    ctx.run(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1440., 1600.),
+            )),
+            events,
+            ..Default::default()
+        },
+        |ctx| {
+            app.shortcuts(ctx);
+            if let Some(panel) = app.panel {
+                app.source_panel(ctx, panel);
+            }
+        },
+    )
+}
+
+fn open_form_select(app: &mut EditorApp, ctx: &egui::Context, label: &str) {
+    click_form_label(app, ctx, label);
+    assert!(egui::Popup::is_any_open(ctx));
+}
+
+fn click_form_label(app: &mut EditorApp, ctx: &egui::Context, label: &str) {
+    let output = draw_select_panel(app, ctx, vec![]);
+    let pos = output
+        .shapes
+        .iter()
+        .find_map(|s| text_center(&s.shape, label))
+        .unwrap_or_else(|| panic!("missing form label {label}"));
+    click_form_at(app, ctx, pos);
+}
+
+fn click_form_at(app: &mut EditorApp, ctx: &egui::Context, pos: egui::Pos2) {
+    for pressed in [true, false] {
+        draw_select_panel(
+            app,
+            ctx,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+    }
+}
+
+fn press_form_keys(app: &mut EditorApp, ctx: &egui::Context, keys: &[Key]) {
+    draw_select_panel(
+        app,
+        ctx,
+        keys.iter()
+            .map(|&key| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            })
+            .collect(),
+    );
+}
+
+#[test]
+fn animation_selects_keep_shortcuts_in_the_menu_and_record_confirmed_choices() {
+    for lang in [
+        locale::Language::English,
+        locale::Language::SimplifiedChinese,
+    ] {
+        let mut app = EditorApp::empty();
+        let project = Project::load(resource_path(
+            "examples/original/Animated_Tiles_Molten_Spring.ldtk",
+        ))
+        .unwrap();
+        app.set_project(project);
+        app.show_panel(Some(Panel::TileAnimations));
+        let ctx = egui::Context::default();
+        locale::configure(&ctx, lang);
+        let mode = |app: &EditorApp| {
+            app.project.as_ref().unwrap().tile_animations().animations[0].start_mode
+        };
+
+        draw_select_panel(&mut app, &ctx, vec![]);
+        open_form_select(&mut app, &ctx, "Molten_Spring");
+        press_form_keys(&mut app, &ctx, &[Key::Escape]);
+        assert_eq!(app.panel, Some(Panel::TileAnimations));
+        assert!(!egui::Popup::is_any_open(&ctx));
+        assert!(!app.history.can_undo() && !app.dirty);
+
+        open_form_select(&mut app, &ctx, locale::tr_ctx(&ctx, "Synchronized"));
+        press_form_keys(&mut app, &ctx, &[Key::End, Key::Enter]);
+        let down = mode(&app);
+        assert_eq!(
+            down,
+            ldtk_core::StartMode::Directional {
+                direction: ldtk_core::Direction::Down,
+                cells_per_cycle: 4
+            }
+        );
+        open_form_select(&mut app, &ctx, locale::tr_ctx(&ctx, "Down"));
+        press_form_keys(&mut app, &ctx, &[Key::End, Key::Enter]);
+        assert_eq!(
+            mode(&app),
+            ldtk_core::StartMode::Directional {
+                direction: ldtk_core::Direction::Right,
+                cells_per_cycle: 4
+            }
+        );
+        app.undo_action(false);
+        assert_eq!(mode(&app), down);
+        app.undo_action(false);
+        assert_eq!(mode(&app), ldtk_core::StartMode::Sync);
+    }
+}
+
+#[test]
+fn multiline_field_selects_show_labels_and_only_store_confirmed_keys() {
+    for (language, plain, hidden) in [
+        (locale::Language::English, "Plain text", "Do not show"),
+        (locale::Language::SimplifiedChinese, "纯文本", "不显示"),
+    ] {
+        let mut project = Project::new();
+        let uid = project
+            .add_field_definition(None, "Notes", "Multilines", false)
+            .unwrap();
+        project
+            .update_field_definition(
+                uid,
+                &json!({"textLanguageMode":"LangPython", "canBeNull":false}),
+            )
+            .unwrap();
+        let mut app = EditorApp::empty();
+        app.set_project(project);
+        app.show_panel(Some(Panel::Fields));
+        let ctx = egui::Context::default();
+        theme::configure_for_language(&ctx, language == locale::Language::SimplifiedChinese);
+        locale::set(&ctx, language);
+        let field = |app: &EditorApp, key: &str| {
+            app.project.as_ref().unwrap().json["defs"]["levelFields"][0][key].clone()
+        };
+        draw_select_panel(&mut app, &ctx, vec![]);
+        let output = draw_select_panel(&mut app, &ctx, vec![]);
+        for caption in [
+            language.translate("Syntax highlighting"),
+            language.translate("(empty string)"),
+        ] {
+            assert!(
+                output.shapes.iter().any(|s| matches!(
+                    &s.shape, egui::Shape::Text(t) if t.galley.text().replace('\n', " ") == caption
+                )),
+                "missing {caption}"
+            );
+        }
+        open_form_select(&mut app, &ctx, "Python");
+        press_form_keys(&mut app, &ctx, &[Key::Home, Key::Escape]);
+        assert!(!egui::Popup::is_any_open(&ctx));
+        assert_eq!(app.panel, Some(Panel::Fields));
+        assert_eq!(field(&app, "textLanguageMode"), "LangPython");
+        open_form_select(&mut app, &ctx, "Python");
+        press_form_keys(&mut app, &ctx, &[Key::Home, Key::Enter]);
+        assert_eq!(field(&app, "textLanguageMode"), Value::Null);
+        open_form_select(&mut app, &ctx, plain);
+        press_form_keys(&mut app, &ctx, &[Key::ArrowDown, Key::Enter]);
+        assert_eq!(field(&app, "textLanguageMode"), "LangJson");
+        open_form_select(&mut app, &ctx, hidden);
+        press_form_keys(&mut app, &ctx, &[Key::ArrowDown, Key::Enter]);
+        assert_eq!(field(&app, "editorDisplayMode"), "ValueOnly");
+    }
+}
+
+#[test]
+fn background_mode_select_cancels_in_both_panels_and_commits_the_stored_key() {
+    for panel in [Panel::Level, Panel::World] {
+        let mut app = EditorApp::empty();
+        let mut project = Project::new();
+        let level = project.level_keys()[0];
+        apply_patch(
+            project.level_mut(level).unwrap(),
+            &json!({
+                "bgRelPath":"background.png", "bgPos":"Unscaled"
+            }),
+        );
+        app.set_project(project);
+        app.show_panel(Some(panel));
+        let ctx = egui::Context::default();
+        theme::configure_for_language(&ctx, true);
+        locale::set(&ctx, locale::Language::SimplifiedChinese);
+        draw_select_panel(&mut app, &ctx, vec![]);
+        open_form_select(&mut app, &ctx, "不缩放");
+        press_form_keys(&mut app, &ctx, &[Key::End, Key::Escape]);
+        assert_eq!(app.panel, Some(panel));
+        assert!(!egui::Popup::is_any_open(&ctx));
+        assert_eq!(
+            app.project.as_ref().unwrap().level(level).unwrap()["bgPos"],
+            "Unscaled"
+        );
+        open_form_select(&mut app, &ctx, "不缩放");
+        press_form_keys(&mut app, &ctx, &[Key::End, Key::Enter]);
+        let project = app.project.as_mut().unwrap();
+        assert_eq!(project.level(level).unwrap()["bgPos"], "Repeat");
+        assert!(app.history.undo(project));
+        assert_eq!(project.level(level).unwrap()["bgPos"], "Unscaled");
+    }
+}
+
+#[test]
+fn rule_selectors_cancel_locally_and_commit_confirmed_choices_as_one_edit() {
+    let mut project = Project::new();
+    let layer = project.add_layer("Ground", "IntGrid", 16).unwrap();
+    project.update_layer_properties(layer, &json!({
+        "intGridValues":[{"value":7,"identifier":"RiverBank","color":"#206080","groupUid":0}]
+    })).unwrap();
+    let group = project.add_auto_rule_group(layer, "Banks").unwrap();
+    let rule = project.add_auto_rule(layer, group, 1).unwrap();
+    project
+        .update_auto_rule(
+            layer,
+            group,
+            rule,
+            &json!({
+                "pattern":[7], "tileRectsIds":[[0]], "outOfBoundsValue":0
+            }),
+        )
+        .unwrap();
+    let before = project.json.clone();
+    let mut app = EditorApp::empty();
+    app.set_project(project);
+    app.show_panel(Some(Panel::Rules));
+    app.begin_rule_edit(layer, group, rule);
+    let ctx = egui::Context::default();
+    theme::configure_for_language(&ctx, true);
+    locale::set(&ctx, locale::Language::SimplifiedChinese);
+    draw_select_panel(&mut app, &ctx, vec![]);
+    open_form_select(&mut app, &ctx, "单个图块");
+    press_form_keys(&mut app, &ctx, &[Key::End, Key::Escape]);
+    assert!(app.rule_draft.is_some());
+    assert!(!egui::Popup::is_any_open(&ctx));
+    open_form_select(&mut app, &ctx, "单个图块");
+    press_form_keys(&mut app, &ctx, &[Key::End, Key::Enter]);
+    open_form_select(&mut app, &ctx, "视为空格");
+    press_form_keys(&mut app, &ctx, &[Key::End, Key::Enter]);
+    let draw = draw_select_panel(&mut app, &ctx, vec![]);
+    for label in ["矩形图块组", "7 - RiverBank"] {
+        assert!(
+            draw.shapes
+                .iter()
+                .any(|s| text_center(&s.shape, label).is_some()),
+            "missing {label}"
+        );
+    }
+    theme::configure_for_language(&ctx, false);
+    locale::set(&ctx, locale::Language::English);
+    let english = draw_select_panel(&mut app, &ctx, vec![]);
+    assert!(
+        english.shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Text(t) if t.galley.text() == "Rectangles of tiles" && !t.galley.elided
+        )),
+        "the selected output mode should fit in the rule editor"
+    );
+    assert_eq!(app.project.as_ref().unwrap().json, before);
+    press_form_keys(&mut app, &ctx, &[Key::Escape]);
+    assert!(app.rule_draft.is_none());
+    let project = app.project.as_mut().unwrap();
+    let saved = project
+        .copy_auto_rule(layer, group, Some(rule))
+        .unwrap()
+        .value;
+    assert_eq!(saved["tileMode"], "Stamp");
+    assert_eq!(saved["tileRectsIds"], json!([]));
+    assert_eq!(saved["outOfBoundsValue"], 7);
+    assert!(app.history.undo(project));
+    assert_eq!(project.json, before);
+}
+
+#[test]
+fn assistant_intgrid_selects_commit_sparse_values_on_update_only() {
+    let (mut app, layer, group) = intgrid_rule_app();
+    let before = app.project.as_ref().unwrap().json.clone();
+    let ctx = egui::Context::default();
+    theme::configure_for_language(&ctx, true);
+    locale::set(&ctx, locale::Language::SimplifiedChinese);
+    app.begin_rule_wizard(&ctx, layer, Some(group));
+    draw_select_panel(&mut app, &ctx, vec![]);
+    open_form_select(&mut app, &ctx, "#1    Soil");
+    press_form_keys(&mut app, &ctx, &[Key::End, Key::Escape]);
+    open_form_select(&mut app, &ctx, "#1    Soil");
+    press_form_keys(&mut app, &ctx, &[Key::End, Key::Enter]);
+    assert!(!egui::Popup::is_any_open(&ctx));
+    open_form_select(&mut app, &ctx, "< 任意其他整数网格值 >");
+    press_form_keys(&mut app, &ctx, &[Key::Home, Key::ArrowDown, Key::Enter]);
+    assert_eq!(app.project.as_ref().unwrap().json, before);
+    click_form_label(&mut app, &ctx, "更新规则");
+    let project = app.project.as_mut().unwrap();
+    let rule = &project.layer_def(layer).unwrap()["autoRuleGroups"][0]["rules"][0];
+    assert_eq!(rule["pattern"], json!([0, 1, 0, 1, 7, 1, 0, 1, 0]));
+    assert!(app.history.undo(project));
+    assert_eq!(project.json, before);
+}
+
+fn intgrid_rule_app() -> (EditorApp, i64, i64) {
+    let mut project = Project::new();
+    let layer = project.add_layer("Landscape", "IntGrid", 16).unwrap();
+    project
+        .update_layer_properties(
+            layer,
+            &json!({"intGridValues":[
+                {"value":1,"identifier":"Soil","color":"#803020","groupUid":0},
+                {"value":7,"identifier":"RiverBank","color":"#206080","groupUid":0}
+            ]}),
+        )
+        .unwrap();
+    let atlas = project
+        .add_tileset("Landscape.png".as_ref(), 16, 32, 32)
+        .unwrap();
+    project.assign_tileset(layer, atlas).unwrap();
+    let group = project
+        .apply_auto_rule_wizard(
+            layer,
+            None,
+            "Landscape",
+            &[json!({"size":3,"pattern":[0,-1,0,-1,1,-1,0,-1,0],"tileRectsIds":[[0]]})],
+        )
+        .unwrap();
+    let mut app = EditorApp::empty();
+    app.set_project(project);
+    app.show_panel(Some(Panel::Rules));
+    app.definition_uid = Some(layer);
+    (app, layer, group)
+}
+
+#[test]
+fn rule_value_palette_keeps_list_view_and_switches_back_to_a_grid() {
+    let (mut app, layer, group) = intgrid_rule_app();
+    let project = app.project.as_ref().unwrap();
+    let rule = project.layer_def(layer).unwrap()["autoRuleGroups"][0]["rules"][0]["uid"]
+        .as_i64()
+        .unwrap();
+    let before = project.json.clone();
+    let key = format!("RuleValuesColumns_{layer}");
+    let iid = before["iid"].as_str();
+    let ctx = egui::Context::default();
+    theme::configure(&ctx);
+    app.begin_rule_edit(layer, group, rule);
+    draw_select_panel(&mut app, &ctx, vec![]);
+    for (label, expected) in [("LIST", 1), ("3 COLUMNS", 3)] {
+        let output = draw_select_panel(&mut app, &ctx, vec![]);
+        let button = output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.rect.size() == egui::vec2(25., 27.) => {
+                    Some(r.rect.center())
+                }
+                _ => None,
+            })
+            .expect("rule palette layout button");
+        click_form_at(&mut app, &ctx, button);
+        click_form_label(&mut app, &ctx, label);
+        assert_eq!(app.settings.ui_state_int(&key, iid, 5), expected);
+        let output = draw_select_panel(&mut app, &ctx, vec![]);
+        let caption = |name| {
+            output
+                .shapes
+                .iter()
+                .rev()
+                .find_map(|s| text_center(&s.shape, name))
+                .expect(name)
+        };
+        let dy = caption("RiverBank").y - caption("Soil").y;
+        assert!(
+            if expected == 1 {
+                dy > 30.
+            } else {
+                dy.abs() < 1.
+            },
+            "{dy}"
+        );
+    }
+    assert_eq!(app.project.as_ref().unwrap().json, before);
+}
+
+#[test]
+fn remap_intgrid_select_changes_only_the_confirmed_copy() {
+    let (mut app, layer, group) = intgrid_rule_app();
+    let before = app.project.as_ref().unwrap().json.clone();
+    let ctx = egui::Context::default();
+    theme::configure(&ctx);
+    app.begin_group_remap(&ctx, layer, group);
+    draw_select_panel(&mut app, &ctx, vec![]);
+    open_form_select(&mut app, &ctx, "No change");
+    press_form_keys(&mut app, &ctx, &[Key::End, Key::Escape]);
+    open_form_select(&mut app, &ctx, "No change");
+    press_form_keys(&mut app, &ctx, &[Key::End, Key::Enter]);
+    assert!(!egui::Popup::is_any_open(&ctx));
+    assert_eq!(app.project.as_ref().unwrap().json, before);
+    click_form_label(&mut app, &ctx, "CONFIRM");
+    draw_select_panel(&mut app, &ctx, vec![]);
+    click_form_label(&mut app, &ctx, "VALIDATE");
+    let copy = app.rule_group_uid.unwrap();
+    assert_ne!(copy, group);
+    let project = app.project.as_mut().unwrap();
+    let copied = project.copy_auto_rule(layer, copy, None).unwrap();
+    assert_eq!(
+        copied.value["rules"][0]["pattern"],
+        json!([0, -7, 0, -7, 7, -7, 0, -7, 0])
+    );
+    assert!(app.history.undo(project));
+    assert_eq!(project.json, before);
+}
+
+#[test]
+fn rule_tileset_select_skips_incompatible_atlases_and_undoes_the_override() {
+    let mut project = Project::new();
+    let level = project.level_keys()[0];
+    let layer = project.add_layer("Ground", "IntGrid", 16).unwrap();
+    let base = project
+        .add_tileset("Ground.png".as_ref(), 16, 64, 64)
+        .unwrap();
+    let winter = project
+        .add_tileset("Winter.png".as_ref(), 16, 64, 64)
+        .unwrap();
+    project
+        .add_tileset("Small.png".as_ref(), 16, 32, 32)
+        .unwrap();
+    project.assign_tileset(layer, base).unwrap();
+    let mut app = EditorApp::empty();
+    app.set_project(project);
+    app.show_panel(Some(Panel::Rules));
+    app.definition_uid = Some(layer);
+    let ctx = egui::Context::default();
+    theme::configure_for_language(&ctx, true);
+    locale::set(&ctx, locale::Language::SimplifiedChinese);
+    draw_select_panel(&mut app, &ctx, vec![]);
+    open_form_select(&mut app, &ctx, "Ground（默认）");
+    let menu = draw_select_panel(&mut app, &ctx, vec![]);
+    let pos = menu
+        .shapes
+        .iter()
+        .find_map(|s| text_center(&s.shape, "Small（尺寸不兼容）"))
+        .unwrap();
+    click_form_at(&mut app, &ctx, pos);
+    assert!(egui::Popup::is_any_open(&ctx));
+    press_form_keys(&mut app, &ctx, &[Key::End, Key::Escape]);
+    assert_eq!(app.panel, Some(Panel::Rules));
+    assert!(app.project.as_ref().unwrap().layer(level, 0).unwrap()["overrideTilesetUid"].is_null());
+    open_form_select(&mut app, &ctx, "Ground（默认）");
+    press_form_keys(&mut app, &ctx, &[Key::End, Key::Enter]);
+    let project = app.project.as_mut().unwrap();
+    assert_eq!(
+        project.layer(level, 0).unwrap()["overrideTilesetUid"],
+        winter
+    );
+    assert!(app.history.undo(project));
+    assert!(project.layer(level, 0).unwrap()["overrideTilesetUid"].is_null());
+}
+
+#[test]
+fn tileset_tag_source_escape_stays_in_tilesets_and_end_selects_the_last_local_enum() {
+    let mut project = Project::new();
+    let atlas = project
+        .add_tileset("Atlas.png".as_ref(), 16, 32, 32)
+        .unwrap();
+    let terrain = project.add_enum_definition("Terrain", &["Grass"]).unwrap();
+    let season = project.add_enum_definition("Season", &["Summer"]).unwrap();
+    project
+        .update_tileset_definition(atlas, &json!({"tagsSourceEnumUid": terrain}))
+        .unwrap();
+    project.json["defs"]["externalEnums"] = json!([
+        {"uid": 999, "identifier": "External", "externalRelPath": "Data.json"}
+    ]);
+    let mut app = EditorApp::empty();
+    app.set_project(project);
+    app.show_panel(Some(Panel::Tilesets));
+    app.definition_uid = Some(atlas);
+    let ctx = egui::Context::default();
+    theme::configure(&ctx);
+    draw_select_panel(&mut app, &ctx, vec![]);
+    open_form_select(&mut app, &ctx, "Terrain");
+    press_form_keys(&mut app, &ctx, &[Key::End, Key::Escape]);
+    assert_eq!(app.panel, Some(Panel::Tilesets));
+    assert!(!egui::Popup::is_any_open(&ctx));
+    assert_eq!(
+        app.project.as_ref().unwrap().tileset(atlas).unwrap()["tagsSourceEnumUid"],
+        terrain
+    );
+    open_form_select(&mut app, &ctx, "Terrain");
+    press_form_keys(&mut app, &ctx, &[Key::End, Key::Enter]);
+    let project = app.project.as_mut().unwrap();
+    assert_eq!(project.tileset(atlas).unwrap()["tagsSourceEnumUid"], season);
+    assert!(app.history.undo(project));
+    assert_eq!(
+        project.tileset(atlas).unwrap()["tagsSourceEnumUid"],
+        terrain
+    );
+}
+
+#[test]
+fn rule_checker_select_skips_unavailable_directions_and_cancels_in_place() {
+    let mut project = Project::new();
+    let layer = project.add_layer("Ground", "IntGrid", 16).unwrap();
+    let group = project.add_auto_rule_group(layer, "Terrain").unwrap();
+    let rule = project.add_auto_rule(layer, group, 1).unwrap();
+    project
+        .update_auto_rule(
+            layer,
+            group,
+            rule,
+            &json!({"xModulo":1,"yModulo":3,"checker":"None"}),
+        )
+        .unwrap();
+    let mut app = EditorApp::empty();
+    app.set_project(project);
+    app.show_panel(Some(Panel::Rules));
+    app.definition_uid = Some(layer);
+    let ctx = egui::Context::default();
+    theme::configure_for_language(&ctx, false);
+    locale::set(&ctx, locale::Language::English);
+    app.set_rule_options(
+        &ctx,
+        layer,
+        group,
+        Some(rule),
+        rule_detail::RuleOptions::Modulo,
+    );
+    draw_select_panel(&mut app, &ctx, vec![]);
+    open_form_select(&mut app, &ctx, "Off");
+    press_form_keys(&mut app, &ctx, &[Key::ArrowDown, Key::Escape]);
+    assert!(!egui::Popup::is_any_open(&ctx));
+    open_form_select(&mut app, &ctx, "Off");
+    press_form_keys(&mut app, &ctx, &[Key::ArrowDown, Key::Enter]);
+    let project = app.project.as_mut().unwrap();
+    let mode =
+        |p: &Project| p.copy_auto_rule(layer, group, Some(rule)).unwrap().value["checker"].clone();
+    assert_eq!(mode(project), "Vertical");
+    assert!(app.history.undo(project));
+    assert_eq!(mode(project), "None");
+}
+
+#[test]
+fn biome_select_commits_field_uid_and_can_clear_it() {
+    let mut project = Project::new();
+    let uid = project.add_layer("Generated", "AutoLayer", 16).unwrap();
+    project
+        .add_enum_definition("Seasons", &["Winter", "Spring"])
+        .unwrap();
+    let field = project
+        .add_field_definition(None, "Weather", "LocalEnum.Seasons", false)
+        .unwrap();
+    let mut app = EditorApp::empty();
+    app.set_project(project);
+    app.show_panel(Some(Panel::Layers));
+    app.definition_uid = Some(uid);
+    let ctx = egui::Context::default();
+    theme::configure_for_language(&ctx, true);
+    locale::set(&ctx, locale::Language::SimplifiedChinese);
+    draw_select_panel(&mut app, &ctx, vec![]);
+    open_form_select(&mut app, &ctx, "无生物群系枚举");
+    press_form_keys(&mut app, &ctx, &[Key::End, Key::Enter]);
+    assert_eq!(
+        app.project.as_ref().unwrap().layer_def(uid).unwrap()["biomeFieldUid"],
+        field
+    );
+    open_form_select(&mut app, &ctx, "Weather (Seasons)");
+    press_form_keys(&mut app, &ctx, &[Key::Home, Key::Enter]);
+    assert!(app.project.as_ref().unwrap().layer_def(uid).unwrap()["biomeFieldUid"].is_null());
 }
 
 #[test]
@@ -1720,6 +2863,9 @@ fn native_add_field_chooses_type_before_mutating_and_can_undo() {
     let mut p = Project::new();
     let owner = p.add_entity_def("Actor", 16, 16).unwrap();
     app.set_project(p);
+    app.show_panel(Some(Panel::Entities));
+    draw_select_panel(&mut app, &ctx, vec![]);
+    click_form_label(&mut app, &ctx, "Actor");
     let before = app.project.as_ref().unwrap().json.clone();
     let output = draw_fields(&mut app, &ctx, owner, vec![]);
     let pos = output
@@ -1745,6 +2891,9 @@ fn native_add_field_chooses_type_before_mutating_and_can_undo() {
         app.project.as_ref().unwrap().json["defs"]["entities"][0]["fieldDefs"][0]["__type"],
         "Float"
     );
+    let copied = draw_select_panel(&mut app, &ctx, vec![egui::Event::Copy]);
+    assert_eq!(copied_uid(&copied), app.field_uid);
+    assert_ne!(app.field_uid, Some(owner));
     assert!(app.history.undo(app.project.as_mut().unwrap()));
     assert_eq!(app.project.as_ref().unwrap().json, before);
 }

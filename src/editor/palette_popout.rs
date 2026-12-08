@@ -1,6 +1,5 @@
 //! TilePalette's unfitted hover expansion and source directional auto-closing.
 use super::*;
-use crate::app::chrome::ActionTooltip as _;
 use serde_json::json;
 
 fn tileset_selector_id() -> egui::Id {
@@ -209,10 +208,6 @@ impl EditorApp {
             let response = ui
                 .interact(selector, ui.id().with("palette-tileset"), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
-            let value = &choices_text[current];
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, response.enabled(), value)
-            });
             let id = tileset_selector_id();
             let painter = ui.painter();
             painter.rect_filled(
@@ -220,50 +215,14 @@ impl EditorApp {
                 3.,
                 Color32::from_black_alpha(77),
             );
-            let border = if response.hovered() || egui::Popup::is_id_open(ctx, id) {
-                Color32::WHITE
-            } else {
-                Color32::from_rgb(115, 127, 157)
-            };
-            painter.rect(
+            panels::source_controls::paint_select_button(
+                ui,
                 selector,
-                3.,
-                theme::LIGHT,
-                Stroke::new(1_f32, border),
-                StrokeKind::Inside,
+                &response,
+                egui::Popup::is_id_open(ui.ctx(), id),
+                &choices_text[current],
+                Some(&choices[current].1),
             );
-            let font = theme::TextRole::FormValue.font();
-            let caption = Rect::from_min_max(
-                selector.min + egui::vec2(8., 0.),
-                selector.max - egui::vec2(18., 0.),
-            );
-            let full = painter.layout_no_wrap(value.clone(), font.clone(), Color32::WHITE);
-            if full.size().x <= caption.width() {
-                painter.with_clip_rect(caption).galley(
-                    caption.left_center() - egui::vec2(0., full.size().y / 2.),
-                    full,
-                    Color32::WHITE,
-                );
-            } else {
-                panels::source_controls::single_line_text(
-                    ui,
-                    caption,
-                    Align2::LEFT_CENTER,
-                    &choices[current].1,
-                    font,
-                    Color32::WHITE,
-                );
-                response.clone().detail_tooltip(value);
-            }
-            let arrow = selector.right_center() - egui::vec2(9., 0.);
-            painter.add(egui::Shape::line(
-                vec![
-                    arrow + egui::vec2(-4., -2.),
-                    arrow + egui::vec2(0., 2.),
-                    arrow + egui::vec2(4., -2.),
-                ],
-                Stroke::new(1.5_f32, Color32::WHITE),
-            ));
             let options = choices_text
                 .iter()
                 .zip(&choices)

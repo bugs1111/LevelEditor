@@ -310,59 +310,49 @@ impl EditorApp {
         let kind = text(def, "type", "");
         ui.push_id(("layer-settings", def["uid"].as_i64()), |ui| {
             let general_open = group(ui, "General layer settings", |ui| {
-                row_width_with_label(
-                    ui,
-                    150.,
-                    |ui| {
-                        ui.add_space(8.);
-                        ui.label(
-                            RichText::new(locale::tr(ui, "Type"))
-                                .font(theme::TextRole::PropertyLabel.font()),
-                        );
-                    },
-                    |ui| {
-                        let muted = Color32::from_white_alpha(128);
-                        let icon_size = 36.667;
-                        ui.add_space(4.);
-                        ui.add(
-                            egui::Image::new(layer_type_icon(kind))
-                                .fit_to_exact_size(Vec2::splat(icon_size))
-                                .tint(muted),
-                        );
-                        let description = match kind {
-                            "IntGrid" => "Integer grid",
-                            "AutoLayer" => "Auto-layer",
-                            "Tiles" => "Tiles",
-                            _ => "Entities",
-                        };
-                        ui.label(
-                            RichText::new(locale::tr(ui, description))
-                                .size(16.)
-                                .color(muted),
-                        );
-                        ui.add_space(11.);
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(ui.available_width(), icon_size),
-                            egui::Layout::left_to_right(egui::Align::Min),
-                            |ui| {
-                                ui.spacing_mut().item_spacing.x = 2.;
-                                let width = ((ui.available_width() - 2.) / 2.).max(24.);
-                                for (label, url) in [
-                                    (
-                                        "Tile layer tutorial",
-                                        "https://ldtk.io/docs/tutorials/tile-layers",
-                                    ),
-                                    (
-                                        "Auto-layer tutorial",
-                                        "https://ldtk.io/docs/tutorials/auto-layers",
-                                    ),
-                                ] {
-                                    source_controls::form_help_link(ui, width, label, url);
-                                }
-                            },
-                        );
-                    },
-                );
+                source_controls::form_row(ui, "Type", None, 150., |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.;
+                    let muted = Color32::from_white_alpha(128);
+                    let icon_size = 36.667;
+                    ui.add_space(4.);
+                    ui.add(
+                        egui::Image::new(layer_type_icon(kind))
+                            .fit_to_exact_size(Vec2::splat(icon_size))
+                            .tint(muted),
+                    );
+                    let description = match kind {
+                        "IntGrid" => "Integer grid",
+                        "AutoLayer" => "Auto-layer",
+                        "Tiles" => "Tiles",
+                        _ => "Entities",
+                    };
+                    ui.label(
+                        RichText::new(locale::tr(ui, description))
+                            .size(16.)
+                            .color(muted),
+                    );
+                    ui.add_space(11.);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), icon_size),
+                        egui::Layout::left_to_right(egui::Align::Min),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.x = 2.;
+                            let width = ((ui.available_width() - 2.) / 2.).max(24.);
+                            for (label, url) in [
+                                (
+                                    "Tile layer tutorial",
+                                    "https://ldtk.io/docs/tutorials/tile-layers",
+                                ),
+                                (
+                                    "Auto-layer tutorial",
+                                    "https://ldtk.io/docs/tutorials/auto-layers",
+                                ),
+                            ] {
+                                source_controls::form_help_link(ui, width, label, url);
+                            }
+                        },
+                    );
+                });
                 ui.add_space(9.);
                 for (key, label) in [("identifier", "Layer identifier"), ("doc", "Documentation")] {
                     layer_row(ui, label, |ui| {
@@ -511,16 +501,12 @@ impl EditorApp {
                                 .iter()
                                 .position(|(value, _)| *value == current)
                                 .unwrap_or(0);
-                            let options =
-                                choices.map(|(_, label)| (locale::tr(ui, label), Color32::WHITE));
-                            let response = source_controls::searchable_select_button(
+                            let options = choices.map(|(_, label)| locale::tr(ui, label));
+                            if let Some((index, _)) = source_controls::searchable_select(
                                 ui,
+                                "entity-depth-sorting",
                                 ui.available_width(),
-                                options[selected].0,
-                            );
-                            if let Some((index, _)) = source_controls::searchable_select_popup(
-                                &response,
-                                response.id.with("entity-depth-sorting"),
+                                options[selected],
                                 selected,
                                 &options,
                             ) && choices[index].0 != current
@@ -743,41 +729,41 @@ impl EditorApp {
             edit_rules = can_edit_rules && orange(ui, "EDIT RULES", egui::vec2(98., 29.)).clicked();
         });
         layer_row(ui, "Biome enum", |ui| {
-            let biome_fields = fields
-                .iter()
-                .filter_map(|field| {
-                    let kind = text(field, "__type", "");
-                    let (_, name) = kind.split_once("Enum.")?;
-                    let name = name.trim_end_matches('>');
-                    Some((
-                        field["uid"].as_i64()?,
-                        format!("{} ({name})", text(field, "identifier", "Biome")),
-                    ))
-                })
-                .collect::<Vec<_>>();
+            let placeholder = locale::tr(ui, "No biome enum");
+            let mut biome_fields = vec![(None, placeholder.to_owned())];
+            biome_fields.extend(fields.iter().filter_map(|field| {
+                let kind = text(field, "__type", "");
+                let (_, name) = kind.split_once("Enum.")?;
+                let name = name.trim_end_matches('>');
+                Some((
+                    Some(field["uid"].as_i64()?),
+                    format!("{} ({name})", text(field, "identifier", "Biome")),
+                ))
+            }));
             let old = def["biomeFieldUid"].as_i64();
-            let mut selected = old;
-            let response = ui.add_enabled_ui(!biome_fields.is_empty(), |ui| {
-                let title = biome_fields
-                    .iter()
-                    .find(|(id, _)| Some(*id) == old)
-                    .map_or_else(|| locale::tr(ui, "No biome enum"), |(_, label)| label);
-                source_controls::form_combo(("auto-layer-biome", uid))
-                    .width(ui.available_width())
-                    .selected_text(RichText::new(title).font(theme::TextRole::FormValue.font()))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut selected, None, locale::tr(ui, "No biome enum"));
-                        for (id, label) in &biome_fields {
-                            ui.selectable_value(&mut selected, Some(*id), label);
-                        }
-                    })
-                    .response
+            let current = biome_fields.iter().position(|(id, _)| *id == old);
+            let options: Vec<_> = biome_fields
+                .iter()
+                .map(|(_, label)| (label.as_str(), None))
+                .collect();
+            let enabled = biome_fields.len() > 1;
+            let response = ui.add_enabled_ui(enabled, |ui| {
+                source_controls::form_select(
+                    ui,
+                    ("auto-layer-biome", uid),
+                    29.,
+                    &options,
+                    current,
+                    current.map_or(placeholder, |i| options[i].0),
+                    FormSelectAppearance::Normal,
+                )
             });
-            if biome_fields.is_empty() {
-                source_controls::disabled_hatch(ui, response.inner.rect);
-            }
-            if selected != old {
-                patch["biomeFieldUid"] = json!(selected);
+            if !enabled {
+                source_controls::disabled_hatch(ui, response.response.rect);
+            } else if let Some(index) = response.inner
+                && Some(index) != current
+            {
+                patch["biomeFieldUid"] = json!(biome_fields[index].0);
             }
         });
         if auto || atlas.is_some() {

@@ -178,6 +178,42 @@ fn wizard_group_name(values: &[Value], id: i64) -> String {
         .map_or_else(|| format!("Rules for #{id}"), str::to_owned)
 }
 
+fn intgrid_value_popup(
+    button: &egui::Response,
+    values: &[Value],
+    current: &mut i64,
+    empty: Option<&str>,
+    label: impl Fn(&Value, i64) -> String,
+) -> bool {
+    let id = button.id.with("intgrid-values");
+    if !button.clicked() && !egui::Popup::is_id_open(&button.ctx, id) {
+        return false;
+    }
+    let choices: Vec<_> = empty
+        .into_iter()
+        .map(|text| (0, text.to_owned()))
+        .chain(values.iter().filter_map(|entry| {
+            let id = entry["value"].as_i64()?;
+            Some((id, label(entry, id)))
+        }))
+        .collect();
+    let rows: Vec<_> = choices
+        .iter()
+        .map(|(_, name)| (name.as_str(), theme::TEXT))
+        .collect();
+    let selected = choices
+        .iter()
+        .position(|(id, _)| *id == *current)
+        .unwrap_or(0);
+    if let Some(index) = source_controls::select_popup(button, id, selected, &rows)
+        && choices[index].0 != *current
+    {
+        *current = choices[index].0;
+        return true;
+    }
+    false
+}
+
 fn wizard_value(ui: &mut egui::Ui, values: &[Value], value: &mut i64, outer: bool) -> bool {
     let label = if outer {
         "Outer IntGrid value"
@@ -194,20 +230,13 @@ fn wizard_value(ui: &mut egui::Ui, values: &[Value], value: &mut i64, outer: boo
             "< PICK A VALUE >"
         },
     );
-    let (selected, fill) = values
-        .iter()
-        .find(|option| option["value"] == *value)
-        .map_or_else(
-            || (empty.to_owned(), theme::MEDIUM),
-            |option| {
-                let name = text(option, "identifier", locale::tr(ui, "Unnamed"));
-                let color = theme::color(text(option, "color", "#000000"));
-                (
-                    format!("#{value}    {name}"),
-                    color.lerp_to_gamma(Color32::BLACK, 0.4),
-                )
-            },
-        );
+    let unnamed = locale::tr(ui, "Unnamed");
+    let label_for =
+        |option: &Value, id| format!("#{id}    {}", text(option, "identifier", unnamed));
+    let option = values.iter().find(|option| option["value"] == *value);
+    let selected = option.map_or_else(|| empty.to_owned(), |option| label_for(option, *value));
+    let color = option.map(|option| theme::color(text(option, "color", "#000000")));
+    let fill = color.map_or(theme::MEDIUM, |c| c.lerp_to_gamma(Color32::BLACK, 0.4));
     let (rect, button) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.), Sense::click());
     let painter = ui.painter();
@@ -221,11 +250,11 @@ fn wizard_value(ui: &mut egui::Ui, values: &[Value], value: &mut i64, outer: boo
         },
     );
     let mut x = rect.left() + 8.;
-    if let Some(option) = values.iter().find(|option| option["value"] == *value) {
+    if let Some(color) = color {
         painter.rect_filled(
             Rect::from_min_size(rect.min + Vec2::splat(1.), Vec2::splat(30.)),
             0.,
-            theme::color(text(option, "color", "#000000")),
+            color,
         );
         x += 36.;
     } else {
@@ -251,27 +280,16 @@ fn wizard_value(ui: &mut egui::Ui, values: &[Value], value: &mut i64, outer: boo
     if elided {
         button.clone().detail_tooltip(&selected);
     }
-    let old = *value;
-    egui::Popup::menu(&button.on_hover_cursor(egui::CursorIcon::PointingHand))
-        .width(rect.width())
-        .frame(source_controls::context_menu_frame(ui.style()).inner_margin(6))
-        .show(|ui| {
-            if outer && ui.selectable_value(value, 0, empty).clicked() {
-                ui.close();
-            }
-            for option in values {
-                if let Some(id) = option["value"].as_i64() {
-                    let name = text(option, "identifier", locale::tr(ui, "Unnamed"));
-                    if ui
-                        .selectable_value(value, id, format!("#{id}    {name}"))
-                        .clicked()
-                    {
-                        ui.close();
-                    }
-                }
-            }
-        });
-    old != *value
+    button.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, button.enabled(), &selected)
+    });
+    intgrid_value_popup(
+        &button.on_hover_cursor(egui::CursorIcon::PointingHand),
+        values,
+        value,
+        outer.then_some(empty),
+        label_for,
+    )
 }
 
 impl EditorApp {
@@ -831,10 +849,14 @@ impl EditorApp {
 }
 
 fn remap_value_row(ui: &mut egui::Ui, values: &[Value], old: i64, new: &mut i64, width: f32) {
+    let label_for = |entry: &Value, id| {
+        entry["identifier"]
+            .as_str()
+            .map_or_else(|| format!("#{id}"), |name| format!("{name} ({id})"))
+    };
     let describe = |id| {
         let value = values.iter().find(|value| value["value"] == id);
-        let name = value.and_then(|v| v["identifier"].as_str());
-        let label = name.map_or_else(|| format!("#{id}"), |name| format!("{name} ({id})"));
+        let label = value.map_or_else(|| format!("#{id}"), |entry| label_for(entry, id));
         let color = value
             .and_then(|v| v["color"].as_str())
             .map_or(theme::MEDIUM, theme::color);
@@ -872,18 +894,7 @@ fn remap_value_row(ui: &mut egui::Ui, values: &[Value], old: i64, new: &mut i64,
             [width * 0.56 - 18., 34.],
             egui::Button::new(label).truncate().fill(new_color),
         );
-        egui::Popup::menu(&button)
-            .frame(source_controls::context_menu_frame(ui.style()).inner_margin(6))
-            .show(|ui| {
-                for entry in values {
-                    if let Some(value) = entry["value"].as_i64() {
-                        let (label, _) = describe(value);
-                        if ui.selectable_value(new, value, label).clicked() {
-                            ui.close();
-                        }
-                    }
-                }
-            });
+        intgrid_value_popup(&button, values, new, None, label_for);
     });
 }
 

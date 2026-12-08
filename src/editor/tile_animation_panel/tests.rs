@@ -372,6 +372,48 @@ fn frame_sequence_title_stays_in_place_when_picking_a_base() {
 }
 
 #[test]
+fn truncated_atlas_name_shows_the_full_identifier_on_hover() {
+    let name = "Willow_Lake_Shore_Waterfalls_Summer_Sprite_Sheet_Alternate";
+    for lang in [
+        locale::Language::English,
+        locale::Language::SimplifiedChinese,
+    ] {
+        let mut f = PanelTest::new();
+        locale::configure(&f.ctx, lang);
+        f.app.project.as_mut().unwrap().json["defs"]["tilesets"][0]["identifier"] = name.into();
+        let out = f.draw(vec![]);
+        let field = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == name => Some(t),
+                _ => None,
+            })
+            .expect("selected atlas");
+        assert!(
+            field.galley.elided,
+            "long atlas name must end in an ellipsis"
+        );
+        f.draw(vec![Event::PointerMoved(
+            field.visual_bounding_rect().center(),
+        )]);
+        for _ in 0..16 {
+            f.draw(vec![]);
+        }
+        assert!(
+            f.draw(vec![])
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t)
+            if t.galley.text() == name && !t.galley.elided
+            && t.galley.job.sections[0].format.color == theme::HELP_TEXT)),
+            "{lang:?}"
+        );
+        assert!(!f.app.dirty && !f.app.history.can_undo());
+    }
+}
+
+#[test]
 fn playing_tiling_and_changing_atlas_are_temporary() {
     let mut f = PanelTest::new();
     let second = f

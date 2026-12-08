@@ -4,89 +4,43 @@ use crate::app::chrome::ActionTooltip as _;
 
 const IMAGE_BUTTON_HEIGHT: f32 = 32.;
 
-fn recall_image(button: &egui::Response, images: &[PathBuf]) -> Option<PathBuf> {
-    let window = button.ctx.content_rect();
-    let align_right = button.rect.left() >= window.left() + window.width() * 0.6;
-    let open_above = button.rect.top() >= window.top() + window.height() * 0.7;
-    let align = match (open_above, align_right) {
-        (false, false) => egui::RectAlign::BOTTOM_START,
-        (false, true) => egui::RectAlign::BOTTOM_END,
-        (true, false) => egui::RectAlign::TOP_START,
-        (true, true) => egui::RectAlign::TOP_END,
-    };
-    egui::Popup::menu(button)
-        .align(align)
-        .frame(
-            egui::Frame::new()
-                .fill(theme::DARK)
-                .stroke(Stroke::new(1_f32, Color32::BLACK))
-                .shadow(egui::Shadow {
-                    offset: [0, 4],
-                    blur: 16,
-                    spread: 0,
-                    color: Color32::from_black_alpha(180),
-                }),
-        )
-        .show(|ui| {
-            let font = FontId::proportional(13.333);
-            let labels = images
-                .iter()
-                .map(|path| {
-                    ui.painter().layout_no_wrap(
-                        file_label(path).to_uppercase(),
-                        font.clone(),
-                        theme::ACCENT,
-                    )
-                })
-                .collect::<Vec<_>>();
-            let width = labels
-                .iter()
-                .map(|label| label.size().x + 40.)
-                .fold(0., f32::max)
-                .min((window.width() - 32.).max(20.));
-            ui.spacing_mut().item_spacing.y = 0.;
-            egui::ScrollArea::vertical()
-                .max_height((window.height() - 32.).max(32.))
-                .show(ui, |ui| {
-                    let mut chosen = None;
-                    for (path, label) in images.iter().zip(labels) {
-                        let (rect, response) =
-                            ui.allocate_exact_size(egui::vec2(width, 32.), Sense::click());
-                        response.widget_info(|| {
-                            egui::WidgetInfo::labeled(
-                                egui::WidgetType::Button,
-                                true,
-                                file_label(path),
-                            )
-                        });
-                        let color = if response.hovered() || response.has_focus() {
-                            ui.painter().rect_filled(rect, 0., theme::ACCENT);
-                            Color32::BLACK
-                        } else {
-                            theme::ACCENT
-                        };
-                        ui.painter()
-                            .with_clip_rect(rect)
-                            .galley_with_override_text_color(
-                                rect.left_center() + egui::vec2(20., -label.size().y * 0.5),
-                                label,
-                                color,
-                            );
-                        if response
-                            .detail_tooltip(path.display().to_string())
-                            .clicked()
-                        {
-                            chosen = Some(path.clone());
-                        }
-                    }
-                    if chosen.is_some() {
-                        ui.close();
-                    }
-                    chosen
-                })
-                .inner
+fn recall_image(
+    button: &egui::Response,
+    images: &[PathBuf],
+    current: Option<&Path>,
+    project_file: Option<&Path>,
+    field_width: f32,
+) -> Option<PathBuf> {
+    let id = egui::Popup::default_response_id(button);
+    if !button.clicked() && !egui::Popup::is_id_open(&button.ctx, id) {
+        return None;
+    }
+    let directory = project_file
+        .and_then(Path::parent)
+        .map(super::resources::clean);
+    let options: Vec<_> = images
+        .iter()
+        .map(|path| {
+            let label = directory
+                .as_ref()
+                .and_then(|dir| path.strip_prefix(dir).ok())
+                .unwrap_or(path);
+            (label.to_string_lossy(), path.to_string_lossy())
         })
-        .and_then(|menu| menu.inner)
+        .collect();
+    let selected = current
+        .map(super::resources::clean)
+        .and_then(|path| images.iter().position(|image| *image == path));
+    source_controls::select_popup_contents(
+        button,
+        id,
+        selected.unwrap_or(0),
+        &options,
+        |(name, path)| (name, Color32::WHITE, Some(path.as_ref())),
+        false,
+        field_width,
+    )
+    .map(|(index, _)| images[index].clone())
 }
 
 fn icon_button(
@@ -132,6 +86,7 @@ impl EditorApp {
         let mut change = None;
         let orange = Color32::from_rgb(235, 78, 0);
         let dark = ui.visuals().widgets.inactive.bg_fill;
+        let field_width = ui.available_width();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.;
             ui.spacing_mut().button_padding = egui::vec2(4., 2.);
@@ -218,7 +173,17 @@ impl EditorApp {
                     "Use an existing image",
                     orange,
                 );
-                if let Some(path) = recall_image(&recall, &images) {
+                let project_file = self
+                    .project
+                    .as_ref()
+                    .and_then(|project| project.path.as_deref());
+                if let Some(path) = recall_image(
+                    &recall,
+                    &images,
+                    current.as_deref(),
+                    project_file,
+                    field_width,
+                ) {
                     change = Some(Some(path));
                 }
             }
@@ -274,16 +239,7 @@ impl EditorApp {
                 .area(area)
                 .show(ui.ctx(), |ui| {
                     let question = locale::tr(ui, "Stop using this image?");
-                    let width = project_dialogs::confirmation_prompt(ui, question);
-                    ui.horizontal(|ui| {
-                        let size = egui::vec2((width - 2.) * 0.5, 35.);
-                        let confirm =
-                            project_dialogs::button(ui, "CONFIRM", size, false, 13.333).clicked();
-                        let cancel =
-                            project_dialogs::button(ui, "CANCEL", size, true, 13.333).clicked();
-                        (confirm, cancel)
-                    })
-                    .inner
+                    project_dialogs::confirm_cancel_prompt(ui, question)
                 });
             let enter = modal.is_top_modal
                 && ui
@@ -316,6 +272,105 @@ fn file_label(path: &Path) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recalling_images_in_a_narrow_field_keeps_paths_and_keyboard_selection() {
+        const FIELD_WIDTH: f32 = 240.;
+        let dir = tempfile::tempdir().unwrap();
+        let name = format!("{}Lake.png", "Waterfall_Surface_".repeat(5));
+        let first = dir.path().join("Spring").join(&name);
+        let second = dir.path().join("Winter").join(&name);
+        let short = dir.path().join("Cliff.png");
+        let mut app = EditorApp::empty();
+        let mut project = Project::new();
+        project.path = Some(dir.path().join("Lake.ldtk"));
+        app.set_project(project);
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        ctx.style_mut(|style| style.interaction.tooltip_delay = 0.);
+        for path in [&first, &second, &short] {
+            app.assets
+                .store_file_image(&ctx, path, image::RgbaImage::new(16, 16))
+                .unwrap();
+        }
+        let mut picked = None;
+        let mut time = 0.;
+        let mut frame = |events| {
+            time += 0.25;
+            ctx.run(
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800., 500.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.scope(|ui| {
+                            ui.set_width(FIELD_WIDTH);
+                            if let Some(change) = app.source_image_picker(ui, "bg", None) {
+                                picked = change;
+                            }
+                        });
+                    });
+                },
+            )
+        };
+        frame(vec![]);
+        let button = egui::pos2(8. + FIELD_WIDTH - 15., 24.);
+        for pressed in [true, false] {
+            frame(vec![
+                egui::Event::PointerMoved(button),
+                egui::Event::PointerButton {
+                    pos: button,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+        let out = frame(vec![]);
+        for path in [&short, &first, &second] {
+            let label = path.strip_prefix(dir.path()).unwrap().to_string_lossy();
+            let row = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == label => Some(t),
+                    _ => None,
+                })
+                .expect("separate project-relative image paths");
+            assert!(row.galley.size().x <= FIELD_WIDTH);
+            assert_eq!(row.galley.elided, path != &short);
+            frame(vec![egui::Event::PointerMoved(
+                row.pos + egui::vec2(4., 6.),
+            )]);
+            frame(vec![]);
+            let hover = frame(vec![]);
+            assert!(
+                hover
+                    .shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, egui::Shape::Text(t)
+                if t.galley.text() == path.to_string_lossy() && !t.galley.elided)),
+                "expected full path for {label}"
+            );
+        }
+        for key in [Key::Home, Key::ArrowDown, Key::Enter] {
+            frame(vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+        }
+        assert_eq!(picked.as_ref(), Some(&first));
+        assert!(!egui::Popup::is_any_open(&ctx));
+    }
 
     #[test]
     fn saving_discards_unused_images_from_recall_but_keeps_other_levels_and_tilesets() {

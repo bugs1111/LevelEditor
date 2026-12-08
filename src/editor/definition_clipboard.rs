@@ -72,6 +72,9 @@ pub(super) enum ClipTarget {
         owner: Option<i64>,
         uid: Option<i64>,
     },
+    RuleGroupList {
+        layer: i64,
+    },
     Rule {
         layer: i64,
         group: i64,
@@ -88,6 +91,7 @@ impl ClipTarget {
             Self::Rule { rule, .. } => {
                 kind == ClipboardKind::Rule || rule.is_none() && kind == ClipboardKind::RuleGroup
             }
+            Self::RuleGroupList { .. } => kind == ClipboardKind::RuleGroup,
             Self::Field { .. } => kind == ClipboardKind::FieldDef,
             Self::Definition { kind: list, .. } => matches!(
                 (list.as_str(), kind),
@@ -182,26 +186,37 @@ impl EditorApp {
     pub(super) fn clipboard_focus(&self, ctx: &egui::Context, target: ClipTarget) {
         ctx.data_mut(|d| d.insert_temp(focus_id(), target));
     }
-    fn clipboard_target(&self, ctx: &egui::Context) -> Option<ClipTarget> {
+    pub(super) fn select_field_definition(
+        &mut self,
+        ctx: &egui::Context,
+        owner: Option<i64>,
+        uid: i64,
+    ) {
+        self.field_owner = owner;
+        self.field_uid = Some(uid);
+        self.clipboard_focus(
+            ctx,
+            ClipTarget::Field {
+                owner,
+                uid: Some(uid),
+            },
+        );
+    }
+
+    fn clipboard_target(&self, ctx: &egui::Context, for_paste: bool) -> Option<ClipTarget> {
         let panel = self.panel?;
-        if let Some(target) = ctx.data_mut(|d| d.get_temp::<ClipTarget>(focus_id())) {
-            let valid = match &target {
-                ClipTarget::Field { owner, .. } => {
-                    panel == Panel::Fields
-                        || panel == Panel::Entities && *owner == self.definition_uid
-                }
-                ClipTarget::Rule { .. } => panel == Panel::Rules,
-                ClipTarget::Definition { kind, .. } => matches!(
-                    (panel, kind.as_str()),
-                    (Panel::Entities, "entities")
-                        | (Panel::Layers, "layers")
-                        | (Panel::Tilesets, "tilesets")
-                        | (Panel::Enums, "enums")
-                ),
-            };
-            if valid {
-                return Some(target);
-            }
+        // Both lists can have a highlighted row in the Entities panel.
+        if panel == Panel::Entities
+            && let Some(ClipTarget::Field {
+                owner: Some(owner), ..
+            }) = ctx.data(|d| d.get_temp::<ClipTarget>(focus_id()))
+            && self.definition_uid == Some(owner)
+            && self.field_owner == Some(owner)
+        {
+            return Some(ClipTarget::Field {
+                owner: Some(owner),
+                uid: self.field_uid,
+            });
         }
         Some(match panel {
             Panel::Entities => ClipTarget::Definition {
@@ -214,7 +229,12 @@ impl EditorApp {
             },
             Panel::Enums => ClipTarget::Definition {
                 kind: "enums".into(),
-                uid: self.definition_uid,
+                uid: self.definition_uid.filter(|uid| {
+                    self.project
+                        .as_ref()
+                        .and_then(|p| p.json["defs"]["enums"].as_array())
+                        .is_some_and(|defs| defs.iter().any(|d| d["uid"] == *uid))
+                }),
             },
             Panel::Tilesets => ClipTarget::Definition {
                 kind: "tilesets".into(),
@@ -224,11 +244,28 @@ impl EditorApp {
                 owner: self.field_owner,
                 uid: self.field_uid,
             },
-            Panel::Rules => ClipTarget::Rule {
-                layer: self.definition_uid?,
-                group: self.rule_group_uid?,
-                rule: self.rule_uid,
-            },
+            Panel::Rules => {
+                let layer = self.definition_uid?;
+                let groups =
+                    self.project.as_ref()?.layer_def(layer)?["autoRuleGroups"].as_array()?;
+                // A drag or undo can move the selected rule to a different group.
+                let selected = groups.iter().find(|group| match self.rule_uid {
+                    Some(rule) => group["rules"]
+                        .as_array()
+                        .is_some_and(|rules| rules.iter().any(|r| r["uid"] == rule)),
+                    None => group["uid"].as_i64() == self.rule_group_uid,
+                });
+                // Keyboard paste defaults to the first group until a row is selected.
+                let (group, rule) = match selected {
+                    Some(group) => (Some(group), self.rule_uid),
+                    None if for_paste => (groups.first(), None),
+                    None => (None, None),
+                };
+                match group.and_then(|g| g["uid"].as_i64()) {
+                    Some(group) => ClipTarget::Rule { layer, group, rule },
+                    None => ClipTarget::RuleGroupList { layer },
+                }
+            }
             _ => return None,
         })
     }
@@ -332,6 +369,9 @@ impl EditorApp {
             })
             .is_some()
         {
+            if kind == "enums" && self.definition_uid.is_some_and(|selected| selected != uid) {
+                return;
+            }
             let first = self
                 .project
                 .as_ref()
@@ -425,18 +465,28 @@ impl EditorApp {
                 self.request_definition_removal(ctx, kind, *uid);
             }
             ClipTarget::Field { uid: Some(uid), .. } => {
-                self.edit_recoverable("Field cut", |p| p.remove_field_definition(*uid));
-                self.field_uid = None;
+                if self
+                    .edit_recoverable("Field deleted", |p| p.remove_field_definition(*uid))
+                    .is_some()
+                    && self.field_uid == Some(*uid)
+                {
+                    self.field_uid = None;
+                }
             }
             ClipTarget::Rule {
                 layer,
                 group,
                 rule: Some(rule),
             } => {
-                self.edit("Rule cut", |p| p.remove_auto_rule(*layer, *group, *rule));
-                self.rule_uid = None;
-                if self.last_rule_list_row == Some(*rule) {
-                    self.last_rule_list_row = None;
+                if self
+                    .edit("Rule deleted", |p| {
+                        p.remove_auto_rule(*layer, *group, *rule)
+                    })
+                    .is_some()
+                    && self.rule_uid == Some(*rule)
+                {
+                    self.rule_uid = None;
+                    self.rule_group_uid = None;
                 }
             }
             ClipTarget::Rule {
@@ -444,15 +494,23 @@ impl EditorApp {
                 group,
                 rule: None,
             } => {
-                self.edit_recoverable("Rule group cut", |p| {
-                    p.remove_auto_rule_group(*layer, *group)
-                });
-                self.rule_group_uid = None;
+                let removes_selection = matches!(self.clipboard_target(ctx, false),
+                    Some(ClipTarget::Rule {layer: l, group: g, ..}) if l == *layer && g == *group);
+                if self
+                    .edit_recoverable("Rule group deleted", |p| {
+                        p.remove_auto_rule_group(*layer, *group)
+                    })
+                    .is_some()
+                    && removes_selection
+                {
+                    self.rule_group_uid = None;
+                    self.rule_uid = None;
+                }
             }
             _ => {}
         }
     }
-    fn clipboard_paste(&mut self, raw: &str, target: &ClipTarget) {
+    fn clipboard_paste(&mut self, ctx: &egui::Context, raw: &str, target: &ClipTarget) {
         let data = match ClipboardData::decode(raw) {
             Ok(d) => d,
             Err(e) => {
@@ -461,10 +519,15 @@ impl EditorApp {
                 return;
             }
         };
-        self.clipboard_apply(target, &data);
+        self.clipboard_apply(ctx, target, &data);
     }
 
-    fn clipboard_apply(&mut self, target: &ClipTarget, data: &ClipboardData) -> bool {
+    fn clipboard_apply(
+        &mut self,
+        ctx: &egui::Context,
+        target: &ClipTarget,
+        data: &ClipboardData,
+    ) -> bool {
         let result = match target {
             ClipTarget::Definition { uid, .. } => {
                 if !target.accepts_clipboard(data.kind) {
@@ -477,19 +540,22 @@ impl EditorApp {
             ClipTarget::Field { owner, uid } => self.edit("Field pasted", |p| {
                 p.paste_field_definition(*owner, data, *uid)
             }),
-            ClipTarget::Rule { layer, group, rule } => {
-                if !target.accepts_clipboard(data.kind) {
-                    return false;
-                }
-                let after = if data.kind == ClipboardKind::RuleGroup {
-                    Some(*group)
-                } else {
-                    *rule
-                };
-                self.edit("Rule pasted", |p| {
-                    p.paste_auto_rule(*layer, *group, data, after)
-                })
-            }
+            ClipTarget::RuleGroupList { layer } if data.kind == ClipboardKind::RuleGroup => self
+                .edit("Rule group pasted", |p| {
+                    p.paste_auto_rule_group(*layer, data, None)
+                }),
+            ClipTarget::Rule {
+                layer,
+                group,
+                rule: None,
+            } if data.kind == ClipboardKind::RuleGroup => self.edit("Rule group pasted", |p| {
+                p.paste_auto_rule_group(*layer, data, Some(*group))
+            }),
+            ClipTarget::Rule { layer, group, rule } if data.kind == ClipboardKind::Rule => self
+                .edit("Rule pasted", |p| {
+                    p.paste_auto_rule(*layer, *group, data, *rule)
+                }),
+            _ => return false,
         };
         if let Some(uid) = result {
             match target {
@@ -497,22 +563,21 @@ impl EditorApp {
                     self.select_layer_definition(Some(uid));
                 }
                 ClipTarget::Definition { .. } => self.definition_uid = Some(uid),
-                ClipTarget::Field { .. } => self.field_uid = Some(uid),
-                ClipTarget::Rule { group, .. } => {
-                    if data.kind == ClipboardKind::RuleGroup {
-                        self.rule_group_uid = Some(uid);
-                        self.rule_uid = None;
-                    } else {
-                        self.rule_group_uid = Some(*group);
-                        self.rule_uid = Some(uid);
-                        self.last_rule_list_row = Some(uid);
-                    }
+                ClipTarget::Field { owner, .. } => self.select_field_definition(ctx, *owner, uid),
+                ClipTarget::Rule { layer, group, .. } if data.kind == ClipboardKind::Rule => {
+                    self.rule_group_uid = Some(*group);
+                    self.rule_uid = Some(uid);
+                    self.open_rule_groups.insert((*layer, *group));
+                }
+                ClipTarget::RuleGroupList { .. } | ClipTarget::Rule { .. } => {
+                    self.rule_group_uid = Some(uid);
+                    self.rule_uid = None;
                 }
             }
         }
         result.is_some()
     }
-    pub(super) fn clipboard_duplicate(&mut self, target: &ClipTarget) {
+    pub(super) fn clipboard_duplicate(&mut self, ctx: &egui::Context, target: &ClipTarget) {
         if self.clipboard_is_embedded_tileset(target) {
             return;
         }
@@ -530,8 +595,13 @@ impl EditorApp {
             _ => return,
         };
         let Ok(data) = data else { return };
-        if self.clipboard_apply(target, &data) && partial {
-            self.status = resources::PARTIAL_ANIMATION_COPY.into();
+        if self.clipboard_apply(ctx, target, &data) {
+            self.status = if partial {
+                resources::PARTIAL_ANIMATION_COPY
+            } else {
+                "Duplicate created"
+            }
+            .into();
         }
     }
     pub(super) fn definition_list_paste_menu(&mut self, ui: &mut egui::Ui, target: ClipTarget) {
@@ -552,10 +622,14 @@ impl EditorApp {
             .show(|ui| {
                 let paste =
                     clipboard_preview(ui).filter(|data| target.accepts_clipboard(data.kind));
-                let label = locale::tr(ui, "Paste").to_uppercase();
+                let (label, size) = match target {
+                    ClipTarget::RuleGroupList { .. } => ("Paste group", egui::vec2(134., 32.)),
+                    _ => ("Paste", egui::vec2(81.33, 31.)),
+                };
+                let label = locale::tr(ui, label).to_uppercase();
                 let enabled = paste.is_some();
                 let (rect, response) = ui.allocate_exact_size(
-                    egui::vec2(81.33, 31.),
+                    size,
                     if enabled {
                         Sense::click()
                     } else {
@@ -585,12 +659,12 @@ impl EditorApp {
                 if response.clicked()
                     && let Some(data) = paste
                 {
-                    self.clipboard_apply(&target, &data);
+                    self.clipboard_apply(ui.ctx(), &target, &data);
                     ui.close();
                 }
             });
         if menu.is_some() {
-            let clip = ui.clip_rect().shrink(0.5);
+            let clip = ui.clip_rect().intersect(ui.max_rect()).shrink(0.5);
             ui.painter().extend(egui::Shape::dashed_line(
                 &[
                     clip.left_top(),
@@ -603,36 +677,6 @@ impl EditorApp {
                 3.,
                 2.,
             ));
-        }
-    }
-
-    pub(super) fn rule_list_paste_menu(&mut self, ui: &mut egui::Ui, layer: i64) {
-        let paste = clipboard_preview(ui).filter(|data| data.kind == ClipboardKind::RuleGroup);
-        let label = egui::RichText::new("PASTE GROUP").size(13.);
-        let label = if paste.is_some() {
-            label.color(theme::ACCENT)
-        } else {
-            label.italics().color(theme::TEXT)
-        };
-        ui.spacing_mut().button_padding.x = 20.;
-        let response = ui.add_enabled(
-            paste.is_some(),
-            egui::Button::new(label)
-                .frame_when_inactive(false)
-                .min_size(egui::vec2(134., 32.)),
-        );
-        if let Some(data) = paste {
-            if response.clicked() {
-                if let Some(uid) = self.edit("Rule group pasted", |p| {
-                    p.paste_auto_rule_group(layer, &data, None)
-                }) {
-                    self.rule_group_uid = Some(uid);
-                    self.rule_uid = None;
-                }
-                ui.close();
-            }
-        } else {
-            source_controls::disabled_hatch(ui, response.rect);
         }
     }
 
@@ -738,10 +782,10 @@ impl EditorApp {
                         Action::Cut => self.clipboard_copy(ui.ctx(), &target, true),
                         Action::Paste => {
                             if let Some(data) = &paste {
-                                self.clipboard_apply(&target, data);
+                                self.clipboard_apply(ui.ctx(), &target, data);
                             }
                         }
-                        Action::Duplicate => self.clipboard_duplicate(&target),
+                        Action::Duplicate => self.clipboard_duplicate(ui.ctx(), &target),
                         Action::Delete => self.clipboard_delete(ui.ctx(), &target),
                     }
                     ui.close();
@@ -750,56 +794,57 @@ impl EditorApp {
         });
     }
     pub(in crate::app) fn definition_clipboard_shortcuts(&mut self, ctx: &egui::Context) -> bool {
-        if ctx.wants_keyboard_input() {
+        if self.panel.is_none() || ctx.wants_keyboard_input() {
             return false;
         }
-        let Some(target) = self.clipboard_target(ctx) else {
-            return false;
-        };
-        let events = ctx.input(|i| i.events.clone());
+        enum Shortcut {
+            Copy,
+            Cut,
+            Paste(Option<String>),
+            Duplicate,
+        }
+        let shortcuts = ctx.input(|input| {
+            let events = &input.events;
+            let has_copy = events.contains(&egui::Event::Copy);
+            let has_cut = events.contains(&egui::Event::Cut);
+            events
+                .iter()
+                .filter_map(|event| match event {
+                    egui::Event::Copy => Some(Shortcut::Copy),
+                    egui::Event::Cut => Some(Shortcut::Cut),
+                    egui::Event::Paste(raw) => Some(Shortcut::Paste(Some(raw.clone()))),
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        repeat: false,
+                        ..
+                    } if modifiers.command => match key {
+                        Key::C if !has_copy => Some(Shortcut::Copy),
+                        Key::X if !has_cut => Some(Shortcut::Cut),
+                        Key::D => Some(Shortcut::Duplicate),
+                        // The integration delivers the clipboard text in a Paste event.
+                        Key::V => Some(Shortcut::Paste(None)),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        });
         let mut handled = false;
-        let has_copy = events.iter().any(|e| matches!(e, egui::Event::Copy));
-        let has_cut = events.iter().any(|e| matches!(e, egui::Event::Cut));
-        for event in events {
-            match event {
-                egui::Event::Copy => {
-                    self.clipboard_copy(ctx, &target, false);
-                    handled = true;
-                }
-                egui::Event::Cut => {
-                    self.clipboard_copy(ctx, &target, true);
-                    handled = true;
-                }
-                egui::Event::Paste(raw) => {
-                    self.clipboard_paste(&raw, &target);
-                    handled = true;
-                }
-                egui::Event::Key {
-                    key,
-                    pressed: true,
-                    modifiers,
-                    repeat: false,
-                    ..
-                } if modifiers.command => match key {
-                    Key::D => {
-                        self.clipboard_duplicate(&target);
-                        handled = true;
-                    }
-                    Key::C if !has_copy => {
-                        self.clipboard_copy(ctx, &target, false);
-                        handled = true;
-                    }
-                    Key::X if !has_cut => {
-                        self.clipboard_copy(ctx, &target, true);
-                        handled = true;
-                    }
-                    Key::V => {
-                        handled = true;
-                    }
-                    _ => {}
-                },
-                _ => {}
+        for shortcut in shortcuts {
+            let Some(target) = self.clipboard_target(ctx, matches!(shortcut, Shortcut::Paste(_)))
+            else {
+                break;
+            };
+            match shortcut {
+                Shortcut::Copy => self.clipboard_copy(ctx, &target, false),
+                Shortcut::Cut => self.clipboard_copy(ctx, &target, true),
+                Shortcut::Duplicate => self.clipboard_duplicate(ctx, &target),
+                Shortcut::Paste(Some(raw)) => self.clipboard_paste(ctx, &raw, &target),
+                Shortcut::Paste(None) => {}
             }
+            handled = true;
         }
         handled
     }
@@ -807,6 +852,62 @@ impl EditorApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn field_row_actions_focus_the_duplicate_and_keep_it_when_another_row_is_deleted() {
+        let ctx = egui::Context::default();
+        let mut project = Project::new();
+        let entity = project.add_entity_def("Actor", 16, 16).unwrap();
+        let original = project
+            .add_field_definition(Some(entity), "Count", "Int", false)
+            .unwrap();
+        let mut app = EditorApp::empty();
+        app.set_project(project);
+        app.show_panel(Some(Panel::Entities));
+        app.definition_uid = Some(entity);
+        let target = ClipTarget::Field {
+            owner: Some(entity),
+            uid: Some(original),
+        };
+        app.clipboard_duplicate(&ctx, &target);
+        let copy = app.field_uid.unwrap();
+        assert_ne!(copy, original);
+        app.clipboard_delete(&ctx, &target);
+        assert!(
+            app.project
+                .as_ref()
+                .unwrap()
+                .copy_field_definition(original)
+                .is_err()
+        );
+        assert!(matches!(app.clipboard_target(&ctx, false),
+            Some(ClipTarget::Field {owner: Some(owner), uid: Some(uid)}) if owner == entity && uid == copy));
+    }
+
+    #[test]
+    fn removing_another_local_enum_keeps_the_current_enum_and_clipboard_target() {
+        let ctx = egui::Context::default();
+        let mut project = Project::new();
+        project.add_enum_definition("First", &["A"]).unwrap();
+        let keep = project.add_enum_definition("Keep", &["B"]).unwrap();
+        let remove = project.add_enum_definition("Remove", &["C"]).unwrap();
+        let mut app = EditorApp::empty();
+        app.set_project(project);
+        app.show_panel(Some(Panel::Enums));
+        app.definition_uid = Some(keep);
+        app.request_definition_removal(&ctx, "enums", remove);
+        assert_eq!(
+            app.project.as_ref().unwrap().json["defs"]["enums"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(app.definition_uid, Some(keep));
+        assert!(
+            matches!(app.clipboard_target(&ctx, false), Some(ClipTarget::Definition {uid: Some(uid), ..}) if uid == keep)
+        );
+    }
 
     #[test]
     fn unknown_tileset_cut_and_duplicate_warn_and_delete_only_known_records() {
@@ -824,7 +925,7 @@ mod tests {
             kind: "tilesets".into(),
             uid: Some(uid),
         };
-        app.clipboard_duplicate(&target);
+        app.clipboard_duplicate(&ctx, &target);
         assert_eq!(app.status, resources::PARTIAL_ANIMATION_COPY);
         let copy = app.definition_uid.unwrap();
         assert_ne!(copy, uid);

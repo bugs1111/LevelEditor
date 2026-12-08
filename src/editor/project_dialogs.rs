@@ -185,6 +185,17 @@ pub(super) fn confirmation_prompt(ui: &mut egui::Ui, message: &str) -> f32 {
     width
 }
 
+pub(super) fn confirm_cancel_prompt(ui: &mut egui::Ui, message: &str) -> (bool, bool) {
+    let width = confirmation_prompt(ui, message);
+    ui.horizontal(|ui| {
+        let size = egui::vec2((width - ui.spacing().item_spacing.x) * 0.5, 35.);
+        let confirm = button(ui, "CONFIRM", size, false, 13.333).clicked();
+        let cancel = button(ui, "CANCEL", size, true, 13.333).clicked();
+        (confirm, cancel)
+    })
+    .inner
+}
+
 pub(super) fn show_dialog<R>(
     ctx: &egui::Context,
     id: egui::Id,
@@ -652,14 +663,7 @@ impl EditorApp {
                     "The project file is no longer in {path}. Save to this path anyway?",
                     &[("path", &path.display().to_string())],
                 );
-                let width = confirmation_prompt(ui, &message);
-                ui.horizontal(|ui| {
-                    let size = egui::vec2((width - 2.) / 2., 35.);
-                    let confirm = button(ui, "CONFIRM", size, false, 13.333).clicked();
-                    let cancel = button(ui, "CANCEL", size, true, 13.333).clicked();
-                    (confirm, cancel)
-                })
-                .inner
+                confirm_cancel_prompt(ui, &message)
             });
         let (confirm, cancel) = modal.inner;
         if (confirm || cancel || modal.should_close())
@@ -893,6 +897,118 @@ mod tests {
     }
 
     #[test]
+    fn external_enum_source_removal_preserves_sidebar_context() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Weather.json");
+        std::fs::write(&path, r#"{"Weather":["Rain"]}"#).unwrap();
+        let mut project = Project::new();
+        project.path = Some(dir.path().join("Map.ldtk"));
+        project.add_enum_definition("First", &["A"]).unwrap();
+        let keep = project.add_enum_definition("Keep", &["B"]).unwrap();
+        project.sync_external_enums(&path).unwrap();
+
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        ctx.style_mut(|s| s.animation_time = 0.);
+        let mut app = EditorApp::empty();
+        app.set_project(project);
+        app.show_panel(Some(Panel::Enums));
+        frame(&mut app, &ctx, vec![]);
+        let out = frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, label(&out, "Keep").center());
+        let source = label(&out, "Weather.json").center();
+        let trash = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r)
+                    if r.fill == Color32::from_rgb(113, 20, 5)
+                        && r.rect.y_range().contains(source.y) =>
+                {
+                    Some(r.rect.center())
+                }
+                _ => None,
+            })
+            .expect("remove source button");
+        let before = app.project.as_ref().unwrap().json.clone();
+        for open in [true, false] {
+            if !open {
+                click(&mut app, &ctx, source);
+            }
+            let folds = app.settings.value["uiStates"].clone();
+            click(&mut app, &ctx, trash);
+            let prompt = frame(&mut app, &ctx, vec![]);
+            click(&mut app, &ctx, label(&prompt, "CANCEL").center());
+            let out = frame(&mut app, &ctx, vec![]);
+            assert!(app.pending_enum_removal.is_none());
+            assert_eq!(
+                app.settings.value["uiStates"], folds,
+                "cancel changed saved folds"
+            );
+            let visible = out
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Weather"));
+            assert_eq!(visible, open);
+            assert_eq!(app.definition_uid, Some(keep));
+            assert_eq!(app.project.as_ref().unwrap().json, before);
+        }
+        click(&mut app, &ctx, trash);
+        let prompt = frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, label(&prompt, "CONFIRM").center());
+        frame(&mut app, &ctx, vec![]);
+        assert_eq!(
+            app.project.as_ref().unwrap().json["defs"]["externalEnums"],
+            json!([])
+        );
+        assert_eq!(app.definition_uid, Some(keep), "another source was removed");
+    }
+
+    #[test]
+    fn external_enum_panel_guides_selection_until_the_last_source_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut project = Project::new();
+        project.path = Some(dir.path().join("Map.ldtk"));
+        for (source, contents) in [
+            ("Biomes.json", r#"{"Biome":["Forest"]}"#),
+            ("Weather.json", r#"{"Weather":["Rain"]}"#),
+        ] {
+            let path = dir.path().join(source);
+            std::fs::write(&path, contents).unwrap();
+            project.sync_external_enums(&path).unwrap();
+        }
+
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        ctx.style_mut(|s| s.animation_time = 0.);
+        let mut app = EditorApp::empty();
+        app.set_project(project);
+        app.show_panel(Some(Panel::Enums));
+        for (source, name, value) in [
+            ("Biomes.json", "Biome", "Forest"),
+            ("Weather.json", "Weather", "Rain"),
+        ] {
+            frame(&mut app, &ctx, vec![]);
+            let out = frame(&mut app, &ctx, vec![]);
+            assert!(app.definition_uid.is_none());
+            label(&out, "Select an enum from the list to see its values.");
+            click(&mut app, &ctx, label(&out, name).center());
+            let out = frame(&mut app, &ctx, vec![]);
+            label(&out, value);
+            app.pending_enum_removal = Some(source.to_owned());
+            frame(&mut app, &ctx, vec![]);
+            let prompt = frame(&mut app, &ctx, vec![]);
+            click(&mut app, &ctx, label(&prompt, "CONFIRM").center());
+        }
+        let out = frame(&mut app, &ctx, vec![]);
+        assert!(app.definition_uid.is_none());
+        label(
+            &out,
+            "Enumerations (Enums) are list of values. Examples: your enemy types, items, states etc.",
+        );
+    }
+
+    #[test]
     fn chinese_enum_sync_preserves_identifiers_when_renaming_a_used_value() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("Commands.json");
@@ -962,6 +1078,38 @@ mod tests {
         frame(&mut app, &ctx, vec![]);
         let sync = frame(&mut app, &ctx, vec![]);
         click(&mut app, &ctx, label(&sync, "请选择操作").center());
+        let keys = |keys: &[Key]| {
+            keys.iter()
+                .map(|&key| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Default::default(),
+                })
+                .collect()
+        };
+        frame(&mut app, &ctx, keys(&[Key::End, Key::Escape]));
+        assert!(app.enum_sync_is_open() && !egui::Popup::is_any_open(&ctx));
+        let sync = frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, label(&sync, "请选择操作").center());
+        frame(&mut app, &ctx, keys(&[Key::End, Key::Enter]));
+        let staged = frame(&mut app, &ctx, vec![]);
+        assert!(!egui::Popup::is_any_open(&ctx));
+        assert_eq!(
+            app.project.as_ref().unwrap().level(level).unwrap()["fieldInstances"][0]["__value"],
+            "Close"
+        );
+        click(
+            &mut app,
+            &ctx,
+            label(&staged, "从项目中移除 Action.Close").center(),
+        );
+        frame(&mut app, &ctx, keys(&[Key::Home, Key::Enter]));
+        let reset = frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, label(&reset, "应用更改").center());
+        assert!(app.enum_sync_is_open());
+        click(&mut app, &ctx, label(&reset, "请选择操作").center());
         let choices = frame(&mut app, &ctx, vec![]);
         label(&choices, "从项目中移除 Action.Close");
         click(
@@ -1677,6 +1825,57 @@ mod tests {
         let output = frame(&mut app, &ctx, vec![]);
         click(&mut app, &ctx, label(&output, "All").center());
         assert_eq!(app.layer, 0, "pick a listed layer when showing all");
+    }
+
+    #[test]
+    fn long_layer_filter_tags_fit_the_sidebar_and_show_the_full_name_on_hover() {
+        let name = "A_Willow_Lake_湖岸_Waterfall_Entrance_Alternate_Summer_Animation_Background";
+        for tags in [vec![name, "Back"], vec![name, "Back", "Objects", "Tiles"]] {
+            let mut project = Project::new();
+            let uid = project.add_layer("Art", "Entities", 16).unwrap();
+            project
+                .update_definition("layers", uid, &json!({"uiFilterTags": tags}))
+                .unwrap();
+            let mut app = EditorApp::empty();
+            app.settings
+                .set_ui_state_int("LayerUIFilter", project.json["iid"].as_str(), 0);
+            app.set_project(project);
+            let ctx = egui::Context::default();
+            theme::configure(&ctx);
+            frame(&mut app, &ctx, vec![]);
+            ctx.style_mut(|style| style.interaction.tooltip_delay = 0.);
+            let output = frame(&mut app, &ctx, vec![]);
+            let caption = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(t) if t.galley.text() == name => Some(t),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(
+                caption.galley.elided,
+                "long caption with {} tags",
+                tags.len()
+            );
+            let bounds = Rect::from_min_size(caption.pos, caption.galley.size());
+            assert!(bounds.right() <= chrome::SIDEBAR_WIDTH);
+            frame(
+                &mut app,
+                &ctx,
+                vec![egui::Event::PointerMoved(bounds.center())],
+            );
+            frame(&mut app, &ctx, vec![]);
+            let hover = frame(&mut app, &ctx, vec![]);
+            assert!(
+                hover.shapes.iter().any(|shape| matches!(&shape.shape,
+                    egui::Shape::Text(t) if t.galley.text() == name && !t.galley.elided
+                        && t.galley.job.sections[0].format.color == theme::HELP_TEXT
+                )),
+                "missing full tooltip with {} tags",
+                tags.len()
+            );
+        }
     }
 
     #[test]

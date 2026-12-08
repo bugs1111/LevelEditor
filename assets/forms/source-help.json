@@ -180,6 +180,7 @@
     "regex": "You can enter a Regular Expression here to check the values entered for this field. Any character that doesn't match the RegEx will be discarded. WARNING: existing values in your levels will NOT be affected by any change here!",
     "Language": "",
     "textLanguage": "",
+    "textLanguageMode": "Choose how the text editor highlights this field. Select Plain text to turn off highlighting.",
     "Can contain nulls": "If enabled, it will be possible to have \"null\" values inside this array. If disabled, the array values will use the \"default\" if unspecified.\\nIf enabled, it will be possible to have no value at all for this field (ie. \"null\"). If disabled, the value will become mandatory and an error message will show up if the value is unspecified.",
     "canBeNull": "If enabled, it will be possible to have \"null\" values inside this array. If disabled, the array values will use the \"default\" if unspecified.\\nIf enabled, it will be possible to have no value at all for this field (ie. \"null\"). If disabled, the value will become mandatory and an error message will show up if the value is unspecified.",
     "Can be null": "If enabled, it will be possible to have \"null\" values inside this array. If disabled, the array values will use the \"default\" if unspecified.\\nIf enabled, it will be possible to have no value at all for this field (ie. \"null\"). If disabled, the value will be the \"default\" one if nothing is entered.",

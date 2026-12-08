@@ -12,9 +12,8 @@ fn palette_search(ui: &mut egui::Ui, search: &mut String, columns: &mut usize) {
         ui.visuals_mut().widgets.active.corner_radius = egui::CornerRadius::same(100);
         let response = ui.add_sized(
             [width, 33.],
-            egui::TextEdit::singleline(search)
+            panels::source_controls::form_text_box(search)
                 .hint_text(locale::tr(ui, "Search…"))
-                .vertical_align(egui::Align::Center)
                 .margin(egui::Margin {
                     left: 28,
                     right: 8,
@@ -33,47 +32,55 @@ fn palette_search(ui: &mut egui::Ui, search: &mut String, columns: &mut usize) {
         ui.visuals_mut().widgets.inactive.bg_fill = Color32::TRANSPARENT;
         ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
         ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
-        let image = egui::Image::new(egui::include_image!("../../assets/icons/gridView.svg"))
-            .fit_to_exact_size(Vec2::splat(20.));
+        let image =
+            panels::source_controls::columns_icon(*columns).fit_to_exact_size(Vec2::splat(20.));
         let button = ui.add(egui::Button::image(image));
-        if let Some(next) = panels::source_controls::palette_columns_menu(&button) {
+        if let Some(next) = panels::source_controls::palette_columns_menu(&button, *columns) {
             *columns = next;
         }
     });
 }
 fn palette_group(
     ui: &mut egui::Ui,
-    mut open: bool,
+    settings: &mut Settings,
+    collapse_key: Option<String>,
     title: &str,
     color: Color32,
     body: impl FnOnce(&mut egui::Ui),
-) -> bool {
+) {
     ui.add_space(2.);
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 17.), Sense::click());
+    let sense = if collapse_key.is_some() {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 17.), sense);
     ui.painter()
         .rect_filled(rect, 0., Color32::from_rgb(115, 127, 157));
-    egui::Image::new(if open {
-        egui::include_image!("../../assets/icons/expanded.svg")
+    let mut open = true;
+    let label_inset = if let Some(key) = collapse_key {
+        open = settings.ui_state_int(&key, None, 1) != 0;
+        if response.clicked() {
+            open = !open;
+            settings.set_ui_state_int(&key, None, i64::from(open));
+        }
+        panels::source_controls::disclosure_icon(open).paint_at(
+            ui,
+            Rect::from_center_size(rect.left_center() + egui::vec2(12., 0.), Vec2::splat(15.)),
+        );
+        24.
     } else {
-        egui::include_image!("../../assets/icons/collapsed.svg")
-    })
-    .paint_at(
-        ui,
-        Rect::from_center_size(rect.left_center() + egui::vec2(12., 0.), Vec2::splat(15.)),
-    );
+        6.
+    };
     if panels::source_controls::single_line_text(
         ui,
-        rect.with_min_x(rect.left() + 24.),
+        rect.with_min_x(rect.left() + label_inset),
         Align2::LEFT_CENTER,
         title,
         FontId::new(12., egui::FontFamily::Name("panel-title".into())),
         color,
     ) {
         response.clone().detail_tooltip(title);
-    }
-    if response.clicked() {
-        open = !open;
     }
     if open {
         egui::Frame::new()
@@ -84,7 +91,6 @@ fn palette_group(
     } else {
         ui.add_space(2.);
     }
-    open
 }
 
 fn palette_item(
@@ -508,7 +514,7 @@ impl EditorApp {
                 };
                 ui.visuals_mut().clip_rect_margin = 0.;
                 (
-                    search.to_lowercase(),
+                    search.trim().to_lowercase(),
                     columns,
                     scroll.id_salt(("palette-items", project_iid, layer_uid)),
                     // Four points of list padding plus its one-point border. The source
@@ -536,6 +542,7 @@ impl EditorApp {
                     let layer = project.layer(key, self.layer).expect("selected layer");
                     let layer_type = text(layer, "__type", "");
                     let mut open_definition = None;
+                    let mut has_matches = false;
                     match layer_type {
                         "IntGrid" => {
                             if let Some(def) = project.layer_def(layer_uid)
@@ -580,6 +587,7 @@ impl EditorApp {
                                     if group.is_empty() {
                                         continue;
                                     }
+                                    has_matches = true;
                                     let draw = |ui: &mut egui::Ui| {
                                         let width = if columns == 1 {
                                             ui.available_width()
@@ -669,28 +677,20 @@ impl EditorApp {
                                         });
                                     };
                                     if count > 1 {
-                                        let group_key = format!(
+                                        let group_key = search.is_empty().then(|| format!(
                                             "{}_intGridPalette_{}_group_{}",
                                             text(&project.json, "iid", ""),
                                             layer_uid,
                                             uid
-                                        );
-                                        let group_open =
-                                            self.settings.ui_state_int(&group_key, None, 1) != 0;
-                                        let group_next = palette_group(
+                                        ));
+                                        palette_group(
                                             ui,
-                                            group_open,
+                                            &mut self.settings,
+                                            group_key,
                                             &name.to_uppercase(),
                                             group_color.unwrap_or(theme::ACCENT),
                                             draw,
                                         );
-                                        if group_next != group_open {
-                                            self.settings.set_ui_state_int(
-                                                &group_key,
-                                                None,
-                                                i64::from(group_next),
-                                            );
-                                        }
                                     } else {
                                         egui::Frame::new().inner_margin(4).show(ui, draw);
                                     }
@@ -721,26 +721,23 @@ impl EditorApp {
                                             .flatten()
                                             .filter_map(Value::as_str)
                                     })
+                                    .map(Some)
                                     .collect::<Vec<_>>();
-                                tags.sort_by_key(|s| s.to_lowercase());
-                                tags.dedup();
                                 if definitions
                                     .iter()
                                     .any(|d| d["tags"].as_array().is_none_or(Vec::is_empty))
                                 {
-                                    tags.insert(0, "");
+                                    tags.push(None);
                                 }
-                                for tag in &tags {
+                                tags.sort_by_cached_key(|&tag| (tag.map(str::to_lowercase), tag));
+                                tags.dedup();
+                                for &tag in &tags {
                                     let group = definitions
                                         .iter()
-                                        .filter(|d| {
-                                            if tag.is_empty() {
-                                                d["tags"].as_array().is_none_or(Vec::is_empty)
-                                            } else {
-                                                d["tags"]
-                                                    .as_array()
-                                                    .is_some_and(|a| a.iter().any(|t| t == tag))
-                                            }
+                                        .filter(|d| match tag {
+                                            None => d["tags"].as_array().is_none_or(Vec::is_empty),
+                                            Some(tag) => d["tags"].as_array()
+                                                .is_some_and(|a| a.iter().any(|t| t == tag)),
                                         })
                                         .filter(|d| {
                                             search.is_empty()
@@ -752,6 +749,7 @@ impl EditorApp {
                                     if group.is_empty() {
                                         continue;
                                     }
+                                    has_matches = true;
                                     let draw = |ui: &mut egui::Ui| {
                                         let width = if columns == 1 {
                                             ui.available_width()
@@ -830,33 +828,20 @@ impl EditorApp {
                                         });
                                     };
                                     if tags.len() > 1 {
-                                        let group_key = format!(
-                                            "{}_entityPalette_{}_tag_{}",
+                                        let group_key = search.is_empty().then(|| settings::tag_group_state_key(
                                             text(&project.json, "iid", ""),
-                                            layer_uid,
-                                            if tag.is_empty() { "null" } else { tag }
-                                        );
-                                        let group_open =
-                                            self.settings.ui_state_int(&group_key, None, 1) != 0;
-                                        let heading = if tag.is_empty() {
-                                            locale::tr(ui, "UNTAGGED").into()
-                                        } else {
-                                            tag.to_uppercase()
-                                        };
-                                        let group_next = palette_group(
+                                            format_args!("entityPalette_{layer_uid}"),
+                                            tag,
+                                        ));
+                                        let heading = tag.unwrap_or_else(|| locale::tr(ui, "UNTAGGED"));
+                                        palette_group(
                                             ui,
-                                            group_open,
-                                            &heading,
+                                            &mut self.settings,
+                                            group_key,
+                                            heading,
                                             theme::ACCENT,
                                             draw,
                                         );
-                                        if group_next != group_open {
-                                            self.settings.set_ui_state_int(
-                                                &group_key,
-                                                None,
-                                                i64::from(group_next),
-                                            );
-                                        }
                                     } else {
                                         egui::Frame::new().inner_margin(4).show(ui, draw);
                                     }
@@ -864,6 +849,9 @@ impl EditorApp {
                             }
                         }
                         _ => {}
+                    }
+                    if !search.is_empty() && !has_matches {
+                        panels::source_controls::no_search_matches(ui, ui.available_width());
                     }
                     if let Some(uid) = open_definition {
                         self.definition_uid = Some(uid);
@@ -2079,20 +2067,7 @@ impl EditorApp {
                             project_dialogs::dialog_frame(20).fill(Color32::from_rgb(121, 17, 5)),
                         )
                         .backdrop_color(Color32::from_black_alpha(140))
-                        .show(ctx, |ui| {
-                            let width = project_dialogs::confirmation_prompt(ui, &title);
-                            ui.horizontal(|ui| {
-                                let size = egui::vec2((width - 2.) * 0.5, 35.);
-                                let confirm =
-                                    project_dialogs::button(ui, "CONFIRM", size, false, 13.333)
-                                        .clicked();
-                                let cancel =
-                                    project_dialogs::button(ui, "CANCEL", size, true, 13.333)
-                                        .clicked();
-                                (confirm, cancel)
-                            })
-                            .inner
-                        });
+                        .show(ctx, |ui| project_dialogs::confirm_cancel_prompt(ui, &title));
                     let confirm = modal.inner.0
                         || modal.is_top_modal
                             && ctx.input_mut(|input| {
@@ -2285,6 +2260,135 @@ pub(super) fn paint_entity_definition_icon(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn palette_search_explains_empty_results_and_recovers_without_changing_the_brush() {
+        for (kind, search_key, language, empty_label) in [
+            (
+                "Entities",
+                "entity-palette-search",
+                locale::Language::English,
+                "No matches",
+            ),
+            (
+                "IntGrid",
+                "intgrid-search",
+                locale::Language::SimplifiedChinese,
+                "无匹配项",
+            ),
+        ] {
+            let ctx = egui::Context::default();
+            theme::configure(&ctx);
+            locale::configure(&ctx, language);
+            let mut project = Project::new();
+            let layer = project.add_layer("Palette", kind, 16).unwrap();
+            let iid = text(&project.json, "iid", "").to_owned();
+            let mut app = EditorApp::empty();
+            let (selected, folded_group) = if kind == "Entities" {
+                project.add_entity_def("Oak", 16, 16).unwrap();
+                project.json["defs"]["entities"][0]["tags"] = json!(["trees"]);
+                (
+                    Some(project.add_entity_def("Willow", 16, 16).unwrap()),
+                    format!("{iid}_entityPalette_{layer}_tag_trees"),
+                )
+            } else {
+                project.json["defs"]["layers"][0]["intGridValuesGroups"] =
+                    json!([{"uid":5,"identifier":"trees"}]);
+                project.json["defs"]["layers"][0]["intGridValues"] = json!([
+                    {"value":1,"identifier":"Oak","groupUid":5},
+                    {"value":2,"identifier":"Willow","groupUid":0}
+                ]);
+                (None, format!("{iid}_intGridPalette_{layer}_group_5"))
+            };
+            app.set_project(project);
+            app.entity_uid = selected;
+            app.int_value = 2;
+            app.settings.value["uiStates"] = json!([{"id":folded_group,"val":0}]);
+            for (query, empty, oak, willow) in [
+                ("", false, false, true),
+                ("oak", false, true, false),
+                ("missing", true, false, false),
+                ("  wILL  ", false, false, true),
+                ("", false, false, true),
+            ] {
+                let out = ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let id = ui.make_persistent_id((search_key, Some(iid.as_str()), layer));
+                        ui.data_mut(|data| data.insert_temp(id, query.to_owned()));
+                        app.library_palette(ctx, ui);
+                    });
+                });
+                let visible = |label: &str| {
+                    out.shapes.iter().any(
+                        |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label),
+                    )
+                };
+                assert_eq!(visible(empty_label), empty, "{kind} search {query:?}");
+                assert_eq!(visible("Oak"), oak, "{kind} search {query:?}");
+                assert_eq!(visible("Willow"), willow, "{kind} search {query:?}");
+                let heading = if kind == "Entities" { "trees" } else { "TREES" };
+                assert_eq!(
+                    visible(heading),
+                    query.is_empty() || oak,
+                    "{kind} search {query:?}"
+                );
+                assert_eq!(app.settings.ui_state_int(&folded_group, None, 1), 0);
+                assert_eq!((app.entity_uid, app.int_value), (selected, 2));
+            }
+        }
+    }
+
+    #[test]
+    fn entity_palette_lists_each_exact_tag_once_and_keeps_multiple_memberships() {
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        let mut project = Project::new();
+        let layer = project.add_layer("Objects", "Entities", 16).unwrap();
+        let iid = text(&project.json, "iid", "").to_owned();
+        for (name, tags) in [
+            ("Start", json!(["Actor", "Spawn"])),
+            ("Light", json!(["actor"])),
+            ("Enemy", json!(["Actor"])),
+        ] {
+            let uid = project.add_entity_def(name, 16, 16).unwrap();
+            project
+                .update_entity_definition(uid, &json!({"tags":tags}))
+                .unwrap();
+        }
+        let mut app = EditorApp::empty();
+        app.set_project(project);
+        for (query, expected) in [
+            (
+                "",
+                vec![
+                    "Actor", "Start", "Enemy", "actor", "Light", "Spawn", "Start",
+                ],
+            ),
+            ("ene", vec!["Actor", "Enemy"]),
+        ] {
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let id =
+                        ui.make_persistent_id(("entity-palette-search", Some(iid.as_str()), layer));
+                    ui.data_mut(|data| data.insert_temp(id, query.to_owned()));
+                    app.library_palette(ctx, ui);
+                });
+            });
+            let labels: Vec<_> = out
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(t)
+                        if t.galley.text() != query && t.galley.text() != "Search…" =>
+                    {
+                        Some(t.galley.text())
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(labels, expected);
+        }
+    }
 
     #[test]
     fn entity_and_intgrid_palettes_fit_long_names_in_list_and_grid_views() {

@@ -230,7 +230,7 @@ fn row_menu(
         ui.horizontal(|ui| {
             ui.add(egui::DragValue::new(&mut ms).range(1..=u64::MAX));
             ui.label("ms");
-            if ui.button(locale::tr(ui, "Apply")).clicked() {
+            if source_controls::button(ui, "Apply").clicked() {
                 if a.frames.iter().any(|f| f.duration_ms != ms) {
                     let mut updated = a.clone();
                     updated.frames.iter_mut().for_each(|f| f.duration_ms = ms);

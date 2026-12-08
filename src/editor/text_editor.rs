@@ -555,7 +555,7 @@ pub(super) fn value_editor(
         preview.push_str("[...]");
     }
     if preview.is_empty() {
-        preview = "(empty string)".into();
+        preview = locale::tr(ui, "(empty string)").into();
     }
     if panels::source_controls::add_sized_button(ui, [240., 50.], egui::Button::new(preview).wrap())
         .clicked()

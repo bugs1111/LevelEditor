@@ -61,18 +61,10 @@ impl EditorApp {
                             }
                         });
                         ui.add_space(16.);
-                        source_controls::form_row_wrapped_sized(ui, "\"Out-of-bounds\" policy", "outOfBoundsValue", egui::vec2(110., 34.), |ui| {
-                            let mut choices = vec![
-                                (None, locale::tr(ui, "-- Pick a value --").to_owned()),
-                                (Some(None), locale::tr(ui, "This rule should not apply when reading cells outside of layer bounds (default)").to_owned()),
-                                (Some(Some(0)), locale::tr(ui, "Empty cells").to_owned()),
-                            ];
-                            choices.extend(values.iter().filter_map(|value| {
-                                let id = i32::try_from(value["value"].as_i64()?).ok()?;
-                                let label = value["identifier"].as_str().map_or_else(
-                                    || id.to_string(), |name| format!("{id} - {name}"),
-                                );
-                                Some((Some(Some(id)), label))
+                        source_controls::form_row_sized(ui, "\"Out-of-bounds\" policy", "outOfBoundsValue", egui::vec2(110., 34.), |ui| {
+                            let mut choices = vec![(None, locale::tr(ui, "-- Pick a value --").to_owned())];
+                            choices.extend(rule_detail::out_of_bounds_choices(ui, values).filter_map(|(value, label)| {
+                                Some((Some(value.map(i32::try_from).transpose().ok()?), label))
                             }));
                             let selected = choices.iter().position(|(value, _)| *value == state.value).unwrap_or(0);
                             let options: Vec<_> = choices.iter().map(|(_, label)| (label.as_str(), None)).collect();

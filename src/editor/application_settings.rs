@@ -625,6 +625,59 @@ mod tests {
     }
 
     #[test]
+    fn language_menu_keeps_keyboard_focus_when_cancelling_and_confirming() {
+        let (mut app, ctx) = setup();
+        let dir = tempfile::tempdir().unwrap();
+        app.settings.path = Some(dir.path().join("settings.json"));
+        let output = frame(&mut app, &ctx, vec![]);
+        let language = label(&output, "English");
+        let press = |app: &mut EditorApp, keys: &[Key]| {
+            frame(
+                app,
+                &ctx,
+                keys.iter()
+                    .map(|&key| egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    })
+                    .collect(),
+            );
+        };
+        let trigger = (0..40)
+            .find_map(|_| {
+                press(&mut app, &[Key::Tab]);
+                let id = ctx.memory(|m| m.focused())?;
+                ctx.read_response(id)?.rect.contains(language).then_some(id)
+            })
+            .expect("language selector reachable by Tab");
+        press(&mut app, &[Key::Enter]);
+        assert!(egui::ComboBox::is_open(&ctx, trigger));
+        press(&mut app, &[Key::ArrowDown]);
+        assert!(
+            ctx.memory(|m| m.has_focus(trigger)),
+            "navigation keeps focus"
+        );
+        press(&mut app, &[Key::Escape]);
+        assert_eq!(app.panel, Some(Panel::Settings));
+        assert!(!egui::ComboBox::is_open(&ctx, trigger));
+        assert!(ctx.memory(|m| m.has_focus(trigger)), "cancel keeps focus");
+        assert_eq!(app.settings.language(), locale::Language::English);
+        press(&mut app, &[Key::Space]);
+        press(&mut app, &[Key::ArrowDown, Key::Enter]);
+        assert!(!egui::ComboBox::is_open(&ctx, trigger));
+        assert!(ctx.memory(|m| m.has_focus(trigger)), "confirm keeps focus");
+        assert_eq!(app.settings.language(), locale::Language::SimplifiedChinese);
+        press(&mut app, &[Key::Escape]);
+        assert!(
+            app.panel.is_none(),
+            "Escape closes settings once the menu is closed"
+        );
+    }
+
+    #[test]
     fn language_selection_updates_ui_and_persists_without_changing_the_project() {
         let (mut app, ctx) = setup();
         let dir = tempfile::tempdir().unwrap();

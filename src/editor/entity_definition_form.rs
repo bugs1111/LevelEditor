@@ -93,7 +93,14 @@ impl EditorApp {
         let mut ui_atlas_choice = None;
         let settings = |ui: &mut egui::Ui| {
             ui.spacing_mut().item_spacing.y = 10.;
-            row(ui, "Misc options", |ui| {
+            let label_width = source_controls::property_label_intrinsic_width(
+                ui,
+                "Documentation",
+                "Documentation",
+            )
+            .ceil()
+            .max(source_controls::PROPERTY_LABEL_WIDTH);
+            row_width(ui, "Misc options", label_width, |ui| {
                 for (key, label) in [
                     ("exportToToc", "Add to JSON Table-of-content"),
                     ("allowOutOfBounds", "Can be out of level bounds"),
@@ -104,14 +111,13 @@ impl EditorApp {
                     }
                 }
             });
-            row(ui, "Documentation", |ui| {
+            row_width(ui, "Documentation", label_width, |ui| {
                 let mut doc = ldtk_core::ldtk_string::unescape(text(&def, "doc", "")).into_owned();
                 if ui
                     .add_sized(
                         [ui.available_width(), 32.],
-                        egui::TextEdit::multiline(&mut doc)
+                        source_controls::form_text_area(&mut doc)
                             .desired_rows(1)
-                            .font(theme::TextRole::FormValue.font())
                             .margin(egui::Margin::symmetric(source_controls::FORM_TEXT_INSET, 2))
                             .vertical_align(egui::Align::Center),
                     )
@@ -120,7 +126,7 @@ impl EditorApp {
                     patch["doc"] = json!(ldtk_core::ldtk_string::escape(&doc));
                 }
             });
-            row(ui, "Tags", |ui| {
+            row_width(ui, "Tags", label_width, |ui| {
                 tag_change = tag_editor::show(
                     ui,
                     self.project.as_ref().unwrap(),
@@ -129,7 +135,7 @@ impl EditorApp {
                     &def["tags"],
                 );
             });
-            row(ui, "Size", |ui| {
+            row_width(ui, "Size", label_width, |ui| {
                 use source_controls::{NumberStyle, number_input_sized};
                 ui.spacing_mut().item_spacing.x = 3.;
                 for (key, separator) in [("width", ""), ("height", "x")] {
@@ -206,7 +212,7 @@ impl EditorApp {
                     }
                 }
             });
-            row(ui, "", |ui| {
+            row_width(ui, "", label_width, |ui| {
                 ui.weak(locale::tr(ui, "Resizable:"));
                 for (axis, label, dimension, min, max) in [
                     ("resizableX", "Width", "width", "minWidth", "maxWidth"),
@@ -238,7 +244,7 @@ impl EditorApp {
                     patch["keepAspectRatio"] = json!(locked);
                 }
             });
-            row(ui, "Editor visual", |ui| {
+            row_width(ui, "Editor visual", label_width, |ui| {
                 const SHAPES: [&str; 3] = ["Rectangle", "Ellipse", "Cross"];
                 let mut rgb = enum_color(&def);
                 if source_colors::color_editor_sized(ui, &mut rgb, None, egui::vec2(62., 30.))
@@ -336,13 +342,14 @@ impl EditorApp {
                 ];
                 let current = text(&def, "tileRenderMode", "FitInside");
                 let selected = modes.iter().position(|(mode, _)| *mode == current);
-                let options = modes.map(|(_, label)| (locale::tr(ui, label), Color32::WHITE));
-                let title = selected.map_or(current, |index| options[index].0);
+                let options = modes.map(|(_, label)| locale::tr(ui, label));
+                let title = selected.map_or(current, |index| options[index]);
                 let width = ui.available_width().min(202.);
-                let button = source_controls::searchable_select_button(ui, width, title);
-                if let Some((index, _)) = source_controls::searchable_select_popup(
-                    &button,
-                    button.id.with(("entity-tile-render-mode", uid)),
+                if let Some((index, _)) = source_controls::searchable_select(
+                    ui,
+                    ("entity-tile-render-mode", uid),
+                    width,
+                    title,
                     selected.unwrap_or(0),
                     &options,
                 ) && Some(index) != selected
@@ -362,7 +369,7 @@ impl EditorApp {
                 } else {
                     [2; 4]
                 };
-                row(ui, "", |ui| {
+                row_width(ui, "", label_width, |ui| {
                     let help = ui.add(
                         egui::Image::new(egui::include_image!("../../assets/icons/help.svg"))
                             .fit_to_exact_size(Vec2::splat(32.))
@@ -407,7 +414,7 @@ impl EditorApp {
                     patch["nineSliceBorders"] = next;
                 }
             }
-            row(ui, "", |ui| {
+            row_width(ui, "", label_width, |ui| {
                 let is_tile = patch["renderMode"]
                     .as_str()
                     .unwrap_or_else(|| text(&def, "renderMode", "Rectangle"))
@@ -456,7 +463,7 @@ impl EditorApp {
                     patch["hollow"] = json!(hollow);
                 }
             });
-            row(ui, "Alt UI icon", |ui| {
+            row_width(ui, "Alt UI icon", label_width, |ui| {
                 let tile = &def["uiTileRect"];
                 let atlas = tile["tilesetUid"].as_i64();
                 let tilesets = self.project.as_ref().unwrap().json["defs"]["tilesets"]
@@ -487,7 +494,7 @@ impl EditorApp {
                     });
                 }
             });
-            row(ui, "Pivot point", |ui| {
+            row_width(ui, "Pivot point", label_width, |ui| {
                 use source_controls::{NumberStyle, number_input_sized};
                 let pivot = ["pivotX", "pivotY"].map(|key| def[key].as_f64().unwrap_or(0.));
                 let advanced = pivot.iter().any(|ratio| ![0., 0.5, 1.].contains(ratio))
@@ -574,7 +581,7 @@ impl EditorApp {
                         }
                     });
             });
-            row(ui, "Max count", |ui| {
+            row_width(ui, "Max count", label_width, |ui| {
                 ui.spacing_mut().item_spacing.x = 0.;
                 let mut count = def["maxCount"].as_i64().unwrap_or(0);
                 let display = if count == 0 {
@@ -601,14 +608,14 @@ impl EditorApp {
                             .iter()
                             .position(|(value, _)| *value == current)
                             .unwrap_or(choices.len());
-                        let options =
-                            choices.map(|(_, label)| (locale::tr(ui, label), Color32::WHITE));
+                        let options = choices.map(|(_, label)| locale::tr(ui, label));
                         ui.add_enabled_ui(count > 0, |ui| {
-                            let title = options.get(selected).map_or(current, |option| option.0);
-                            let button = source_controls::searchable_select_button(ui, 110., title);
-                            if let Some((index, _)) = source_controls::searchable_select_popup(
-                                &button,
-                                button.id.with((key, uid)),
+                            let title = options.get(selected).copied().unwrap_or(current);
+                            if let Some((index, _)) = source_controls::searchable_select(
+                                ui,
+                                (key, uid),
+                                110.,
+                                title,
                                 selected,
                                 &options,
                             ) && choices[index].0 != current

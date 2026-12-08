@@ -36,7 +36,7 @@ pub(in crate::app) fn definition_list_search(
                         .fit_to_exact_size(Vec2::splat(16.)),
                 );
                 ui.add(
-                    egui::TextEdit::singleline(&mut filter)
+                    source_controls::form_text_box(&mut filter)
                         .frame(false)
                         .hint_text(locale::tr(ui, "Search…"))
                         .desired_width(ui.available_width()),
@@ -45,7 +45,7 @@ pub(in crate::app) fn definition_list_search(
         });
     ui.ctx()
         .data_mut(|d| d.insert_temp(filter_id, filter.clone()));
-    filter.to_lowercase()
+    filter.trim().to_lowercase()
 }
 
 pub(in crate::app) fn definition_list_frame() -> egui::Frame {
@@ -53,6 +53,29 @@ pub(in crate::app) fn definition_list_frame() -> egui::Frame {
         .fill(theme::DARK)
         .stroke(Stroke::new(1_f32, theme::LIGHT))
         .inner_margin(4)
+}
+
+pub(super) fn enum_definition_row(ui: &mut egui::Ui, name: &str, selected: bool) -> egui::Response {
+    let (rect, row) = ui.allocate_exact_size(
+        egui::vec2((ui.available_width() - 21.).max(20.), 33.),
+        Sense::click(),
+    );
+    if source_controls::single_line_text(
+        ui,
+        rect.with_min_x(rect.left() + 4.),
+        Align2::LEFT_CENTER,
+        name,
+        FontId::proportional(14.),
+        if selected {
+            Color32::BLACK
+        } else {
+            Color32::WHITE
+        },
+    ) {
+        row.detail_tooltip(name)
+    } else {
+        row
+    }
 }
 
 pub(in crate::app) fn compact_definition_grip(
@@ -185,8 +208,9 @@ impl EditorApp {
                 }
             });
             let filter = definition_list_search(ui, kind);
+            let filtering = !filter.is_empty();
             let matches_filter = |def: &Value| {
-                filter.is_empty() || text(def, "identifier", "").to_lowercase().contains(&filter)
+                !filtering || text(def, "identifier", "").to_lowercase().contains(&filter)
             };
             let definitions = self
                 .project
@@ -194,32 +218,25 @@ impl EditorApp {
                 .and_then(|p| p.json["defs"][kind].as_array())
                 .map(Vec::as_slice)
                 .unwrap_or_default();
-            let no_tilesets = tilesets && definitions.is_empty();
+            let no_tilesets = tilesets && definitions.is_empty() && !filtering;
             let rows: Vec<_> = definitions
                 .iter()
                 .filter(|def| matches_filter(def))
                 .map(|def| DefinitionRow::from_definition(def, kind))
                 .collect();
-            let mut groups = BTreeMap::<&str, Vec<&DefinitionRow>>::new();
+            let mut groups = BTreeMap::<Option<&str>, Vec<&DefinitionRow>>::new();
             for row in &rows {
                 if row.tags.is_empty() {
-                    let group = if tilesets {
-                        ""
-                    } else if matches!(panel, Panel::Entities | Panel::Enums) {
-                        "Other"
-                    } else {
-                        kind
-                    };
-                    groups.entry(group).or_default().push(row);
+                    groups.entry(None).or_default().push(row);
                 } else {
                     for tag in &row.tags {
-                        groups.entry(tag).or_default().push(row);
+                        groups.entry(Some(tag)).or_default().push(row);
                     }
                 }
             }
             let mut groups = groups.into_iter().collect::<Vec<_>>();
             if tilesets {
-                groups.sort_by_cached_key(|(name, _)| name.to_lowercase());
+                groups.sort_by_cached_key(|(tag, _)| tag.map(str::to_lowercase));
             }
             let frame = if compact || panel == Panel::Enums {
                 definition_list_frame()
@@ -271,16 +288,24 @@ impl EditorApp {
                             });
                         }
                         let multiple_groups = groups.len() > 1;
-                        for (name, definitions) in groups {
+                        let mut has_matches = !rows.is_empty();
+                        for (tag, definitions) in groups {
                             ui.set_width(width.min(ui.available_width()));
                             let show_header = if tilesets {
-                                multiple_groups && filter.is_empty()
+                                multiple_groups && !filtering
                             } else if panel == Panel::Enums {
                                 multiple_groups
                             } else {
-                                kind != "layers" || name != kind
+                                kind != "layers" || tag.is_some()
                             };
-                            self.source_definition_group(ui, kind, name, &definitions, show_header);
+                            self.source_definition_group(
+                                ui,
+                                kind,
+                                tag,
+                                &definitions,
+                                show_header,
+                                filtering,
+                            );
                         }
                         if panel == Panel::Enums {
                             let external = self
@@ -301,9 +326,13 @@ impl EditorApp {
                                         .push(def.clone());
                                 }
                             }
+                            has_matches |= !sources.is_empty();
                             for (path, defs) in sources {
-                                self.source_external_enum_group(ui, &path, &defs);
+                                self.source_external_enum_group(ui, &path, &defs, filtering);
                             }
+                        }
+                        if filtering && !has_matches {
+                            source_controls::no_search_matches(ui, ui.available_width());
                         }
                         self.definition_list_paste_menu(
                             ui,
@@ -368,9 +397,10 @@ impl EditorApp {
         &mut self,
         ui: &mut egui::Ui,
         kind: &str,
-        name: &str,
+        tag: Option<&str>,
         definitions: &[&DefinitionRow],
         show_header: bool,
+        filtering: bool,
     ) {
         ui.set_width(ui.available_width());
         let enums = kind == "enums";
@@ -400,20 +430,16 @@ impl EditorApp {
                     "enums" => "enum",
                     _ => kind,
                 };
-                let key = format!(
-                    "{}_{}_tag_{}",
+                let key = settings::tag_group_state_key(
                     self.project
                         .as_ref()
                         .map(|p| text(&p.json, "iid", ""))
                         .unwrap_or(""),
                     source_kind,
-                    if name == "Other" || tilesets && name.is_empty() {
-                        "null"
-                    } else {
-                        name
-                    }
+                    tag,
                 );
-                let mut open = !show_header || self.settings.ui_state_int(&key, None, 1) != 0;
+                let mut open =
+                    filtering || !show_header || self.settings.ui_state_int(&key, None, 1) != 0;
                 if show_header {
                     if grouped_tilesets {
                         ui.add_space(2.);
@@ -423,48 +449,36 @@ impl EditorApp {
                             ui.available_width(),
                             if grouped_tilesets { 18. } else { 20. },
                         ),
-                        Sense::click(),
+                        if filtering {
+                            Sense::hover()
+                        } else {
+                            Sense::click()
+                        },
                     );
                     ui.painter().rect_filled(rect, 0., GROUP_BAR);
-                    let points = if open {
-                        [
-                            egui::vec2(7., -3.),
-                            egui::vec2(12., 2.),
-                            egui::vec2(17., -3.),
-                        ]
-                    } else {
-                        [egui::vec2(9., -5.), egui::vec2(14., 0.), egui::vec2(9., 5.)]
-                    };
-                    for line in points.windows(2) {
-                        ui.painter().line_segment(
-                            [rect.left_center() + line[0], rect.left_center() + line[1]],
-                            Stroke::new(2_f32, Color32::WHITE),
+                    if !filtering {
+                        if response.clicked() {
+                            open = !open;
+                            self.settings.set_ui_state_int(&key, None, i64::from(open));
+                        }
+                        source_controls::disclosure_icon(open).paint_at(
+                            ui,
+                            Rect::from_center_size(
+                                rect.left_center() + egui::vec2(12., 0.),
+                                Vec2::splat(20.),
+                            ),
                         );
                     }
-                    let heading = if tilesets && name.is_empty() {
-                        locale::tr(ui, "Untagged")
-                    } else if name == "Other"
-                        && definitions
-                            .iter()
-                            .all(|def| def.tags.iter().all(|tag| tag != name))
-                    {
-                        locale::tr(ui, if enums { "Untagged" } else { name })
-                    } else {
-                        name
-                    };
+                    let heading = tag.unwrap_or_else(|| locale::tr(ui, "Untagged"));
                     if source_controls::single_line_text(
                         ui,
-                        rect.with_min_x(rect.left() + 24.),
+                        rect.with_min_x(rect.left() + if filtering { 6. } else { 24. }),
                         Align2::LEFT_CENTER,
                         &heading.to_uppercase(),
                         FontId::new(14., egui::FontFamily::Name("panel-title".into())),
                         theme::ACCENT,
                     ) {
                         response.clone().detail_tooltip(heading);
-                    }
-                    if response.clicked() {
-                        open = !open;
-                        self.settings.set_ui_state_int(&key, None, i64::from(open));
                     }
                 }
                 if open {
@@ -482,7 +496,11 @@ impl EditorApp {
                         if compact {
                             ui.spacing_mut().item_spacing = egui::vec2(8., 1.);
                         }
-                        let drag_group = tilesets.then(|| name.to_owned());
+                        let drag_group = if tilesets {
+                            tag.map(str::to_owned)
+                        } else {
+                            None
+                        };
                         for def in definitions {
                             let uid = def.uid;
                             let selected = self.definition_uid == Some(uid);
@@ -592,28 +610,7 @@ impl EditorApp {
                                             });
                                             response
                                         } else if enums {
-                                            let (rect, response) = ui.allocate_exact_size(
-                                                egui::vec2(
-                                                    (ui.available_width() - 21.).max(20.),
-                                                    33.,
-                                                ),
-                                                Sense::click(),
-                                            );
-                                            if source_controls::single_line_text(
-                                                ui,
-                                                rect,
-                                                Align2::LEFT_CENTER,
-                                                label,
-                                                FontId::proportional(14.),
-                                                if selected {
-                                                    Color32::BLACK
-                                                } else {
-                                                    Color32::WHITE
-                                                },
-                                            ) {
-                                                response.clone().detail_tooltip(label);
-                                            }
-                                            response
+                                            enum_definition_row(ui, label, selected)
                                         } else {
                                             let (rect, _) = ui.allocate_exact_size(
                                                 Vec2::splat(32.),

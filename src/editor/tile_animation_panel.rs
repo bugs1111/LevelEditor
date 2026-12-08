@@ -82,16 +82,21 @@ fn backdrop(ui: &egui::Ui, rect: Rect) {
 
 fn picker(
     ui: &mut egui::Ui,
+    id: &'static str,
     index: usize,
-    options: &[(&str, Color32)],
+    options: &[(&str, Option<&str>)],
     max_width: f32,
 ) -> Option<usize> {
-    let button = source_controls::searchable_select_button(
+    ui.set_max_width(ui.available_width().min(max_width));
+    source_controls::form_select(
         ui,
-        ui.available_width().min(max_width),
+        id,
+        30.,
+        options,
+        Some(index),
         options[index].0,
-    );
-    source_controls::select_popup(&button, button.id.with("choices"), index, options)
+        source_controls::FormSelectAppearance::Normal,
+    )
 }
 
 fn frame_count(ui: &egui::Ui, count: usize) -> String {
@@ -212,11 +217,8 @@ impl EditorApp {
             "tileAnimationAtlas",
             egui::vec2(label_width, 30.),
             |ui| {
-                let options: Vec<_> = atlases
-                    .iter()
-                    .map(|(_, name)| (*name, Color32::WHITE))
-                    .collect();
-                picker(ui, current, &options, 238.)
+                let options: Vec<_> = atlases.iter().map(|(_, name)| (*name, None)).collect();
+                picker(ui, "animation-atlas", current, &options, 238.)
             },
         )
         .unwrap_or(current);
@@ -383,13 +385,13 @@ fn settings(ui: &mut egui::Ui, mode: &mut StartMode) {
     let size = egui::vec2(label_width, 30.);
     source_controls::form_grid_row(ui, "Start mode", "tileAnimationMode", size, |ui| {
         let options = ["Synchronized", "Random start", "Directional offset"]
-            .map(|name| (locale::tr(ui, name), Color32::WHITE));
+            .map(|name| (locale::tr(ui, name), None));
         let index = match mode {
             StartMode::Sync => 0,
             StartMode::RandomStart => 1,
             StartMode::Directional { .. } => 2,
         };
-        if let Some(chosen) = picker(ui, index, &options, 180.)
+        if let Some(chosen) = picker(ui, "animation-mode", index, &options, 180.)
             && chosen != index
         {
             *mode = match chosen {
@@ -408,8 +410,7 @@ fn settings(ui: &mut egui::Ui, mode: &mut StartMode) {
     } = mode
     {
         source_controls::form_grid_row(ui, "Direction", "tileAnimationDirection", size, |ui| {
-            let options =
-                ["Down", "Up", "Left", "Right"].map(|name| (locale::tr(ui, name), Color32::WHITE));
+            let options = ["Down", "Up", "Left", "Right"].map(|name| (locale::tr(ui, name), None));
             let directions = [
                 Direction::Down,
                 Direction::Up,
@@ -417,7 +418,7 @@ fn settings(ui: &mut egui::Ui, mode: &mut StartMode) {
                 Direction::Right,
             ];
             let index = directions.iter().position(|v| v == direction).unwrap();
-            if let Some(chosen) = picker(ui, index, &options, 180.) {
+            if let Some(chosen) = picker(ui, "animation-direction", index, &options, 180.) {
                 *direction = directions[chosen];
             }
         });

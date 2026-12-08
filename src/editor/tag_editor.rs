@@ -266,7 +266,7 @@ pub(super) fn show(
                 done = edit_input(ui, draft.as_mut().unwrap(), &mut tags, &mut changed);
                 continue;
             }
-            egui::Frame::new()
+            let frame = egui::Frame::new()
                 .fill(Color32::from_rgb(161, 114, 80))
                 .stroke(Stroke::new(1_f32, Color32::from_rgb(197, 146, 109)))
                 .corner_radius(egui::CornerRadius {
@@ -280,38 +280,54 @@ pub(super) fn show(
                     right: 7,
                     top: 2,
                     bottom: 2,
-                })
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.;
-                        if ui
-                            .add(
-                                egui::Label::new(
-                                    RichText::new(name)
-                                        .size(14.667)
-                                        .italics()
-                                        .color(Color32::WHITE),
-                                )
+                });
+            let remove_size = egui::vec2(18., 21.);
+            let gap = 8.;
+            let margins = frame.total_margin().sum();
+            let fixed_width = margins.x + gap + remove_size.x;
+            let caption = source_controls::truncated_galley(
+                ui,
+                ui.available_width() - fixed_width,
+                RichText::new(name)
+                    .font(theme::TextRole::DialogBody.font())
+                    .italics()
+                    .color(Color32::WHITE),
+            );
+            let size = egui::vec2(
+                caption.size().x + fixed_width,
+                caption.size().y.max(remove_size.y) + margins.y,
+            );
+            ui.allocate_ui_with_layout(
+                size,
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    frame.show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        let elided = caption.elided;
+                        let label = ui.add(
+                            egui::Label::new(caption)
+                                .show_tooltip_when_elided(false)
                                 .sense(if is_filter {
                                     Sense::hover()
                                 } else {
                                     Sense::click()
                                 }),
-                            )
-                            .clicked()
-                        {
+                        );
+                        if label.clicked() {
                             draft = Some(Draft {
                                 old: Some(name.into()),
                                 value: name.into(),
                                 focus: true,
                             });
+                        } else if elided {
+                            label.detail_tooltip(name);
                         }
                         if tag_action(
                             ui,
                             id.with(("remove", index)),
                             egui::include_image!("../../assets/icons/clear.svg"),
                             "Remove tag",
-                            egui::vec2(18., 21.),
+                            remove_size,
                             false,
                         )
                         .clicked()
@@ -320,7 +336,8 @@ pub(super) fn show(
                             changed = Some(Change::Set(json!(tags)));
                         }
                     });
-                });
+                },
+            );
         }
         if let Some(input) = draft.as_mut().filter(|d| d.old.is_none()) {
             done = edit_input(ui, input, &mut tags, &mut changed);
@@ -355,74 +372,26 @@ pub(super) fn show(
                 true,
             );
             for response in empty_recall.iter().chain(std::iter::once(&recall)) {
-                egui::Popup::menu(response)
-                    .align(egui::RectAlign::TOP_START)
-                    .frame(
-                        egui::Frame::new()
-                            .fill(theme::DARK)
-                            .stroke(Stroke::new(1_f32, theme::LIGHT))
-                            .corner_radius(2.)
-                            .shadow(egui::Shadow {
-                                offset: [0, 4],
-                                blur: 12,
-                                spread: 0,
-                                color: Color32::from_black_alpha(210),
-                            }),
-                    )
-                    .show(|ui| {
-                        ui.spacing_mut().item_spacing.y = 0.;
-                        let font = FontId::proportional(13.333);
-                        let options: Vec<_> = recalled
-                            .iter()
-                            .map(|tag| {
-                                ui.painter().layout_no_wrap(
-                                    tag.to_uppercase(),
-                                    font.clone(),
-                                    theme::ACCENT,
-                                )
-                            })
-                            .collect();
-                        let width = options
-                            .iter()
-                            .map(|label| label.size().x)
-                            .fold(0., f32::max)
-                            + 40.;
-                        for (tag, label) in recalled.iter().zip(options) {
-                            let (rect, response) =
-                                ui.allocate_exact_size(egui::vec2(width, 32.), Sense::click());
-                            if response.hovered() || response.has_focus() {
-                                ui.painter().rect_filled(rect, 0., theme::ACCENT);
-                            }
-                            ui.painter().galley_with_override_text_color(
-                                rect.left_center() + egui::vec2(20., -label.size().y / 2.),
-                                label.clone(),
-                                if response.hovered() || response.has_focus() {
-                                    Color32::BLACK
-                                } else {
-                                    theme::ACCENT
-                                },
-                            );
-                            ui.painter().hline(
-                                rect.x_range(),
-                                rect.bottom(),
-                                Stroke::new(1_f32, theme::MEDIUM),
-                            );
-                            response.widget_info(|| {
-                                egui::WidgetInfo::labeled(
-                                    egui::WidgetType::Button,
-                                    true,
-                                    label.text(),
-                                )
-                            });
-                            if response.clicked() {
-                                if !tags.iter().any(|v| v == *tag) {
-                                    tags.push(json!(tag));
-                                    changed = Some(Change::Set(json!(tags)));
-                                }
-                                ui.close();
-                            }
+                let popup = response.id.with("recall-menu");
+                if response.clicked() || egui::Popup::is_id_open(ui.ctx(), popup) {
+                    let options: Vec<_> = recalled
+                        .iter()
+                        .map(|tag| (tag.to_uppercase(), Color32::WHITE))
+                        .collect();
+                    if let Some(index) = source_controls::select_popup_with_max_width(
+                        response,
+                        popup,
+                        0,
+                        &options,
+                        ui.available_width(),
+                    ) {
+                        let tag = recalled[index];
+                        if !tags.iter().any(|value| value == tag) {
+                            tags.push(json!(tag));
+                            changed = Some(Change::Set(json!(tags)));
                         }
-                    });
+                    }
+                }
             }
         }
     });
@@ -477,6 +446,8 @@ pub(super) fn show(
 mod tests {
     use super::*;
 
+    const FIELD_WIDTH: f32 = 340.;
+
     fn frame(
         ctx: &egui::Context,
         p: &mut Project,
@@ -502,7 +473,11 @@ mod tests {
             },
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    change = show(ui, p, Field::Definition("entities"), uid, &tags);
+                    ui.scope(|ui| {
+                        ui.set_width(FIELD_WIDTH);
+                        assert_eq!(ui.available_width(), FIELD_WIDTH);
+                        change = show(ui, p, Field::Definition("entities"), uid, &tags);
+                    });
                 });
             },
         );
@@ -603,6 +578,103 @@ mod tests {
         );
         frame(ctx, p, uid, vec![]);
     }
+    #[test]
+    fn long_tag_chips_keep_the_remove_button_in_bounds_and_reveal_the_editable_name() {
+        let mut p = Project::new();
+        let uid = p.add_entity_def("Actor", 16, 16).unwrap();
+        let name = "MixedCase_Riverbank_Waterfall_".repeat(7);
+        p.update_entity_definition(uid, &json!({"tags":["Short",name]}))
+            .unwrap();
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        ctx.style_mut(|s| s.interaction.tooltip_delay = 0.);
+        let out = frame(&ctx, &mut p, uid, vec![]);
+        let caption = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == name => Some(t),
+                _ => None,
+            })
+            .unwrap();
+        assert!(caption.galley.elided, "the tag name must fit on one line");
+        let bounds = Rect::from_min_size(caption.pos, caption.galley.size());
+        let id = egui::Id::new((
+            "definition-tags",
+            text(&p.json, "iid", ""),
+            "entities",
+            "tags",
+            uid,
+        ));
+        let remove = ctx
+            .read_response(id.with(("remove", 1_usize)))
+            .unwrap()
+            .rect;
+        assert!(remove.left() >= bounds.right() && remove.right() <= 8. + FIELD_WIDTH);
+        frame(
+            &ctx,
+            &mut p,
+            uid,
+            vec![egui::Event::PointerMoved(bounds.center())],
+        );
+        frame(&ctx, &mut p, uid, vec![]);
+        let hover = frame(&ctx, &mut p, uid, vec![]);
+        assert!(
+            hover
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t)
+            if t.galley.text() == name && !t.galley.elided
+                && t.galley.job.sections[0].format.color == theme::HELP_TEXT))
+        );
+        click_at(&ctx, &mut p, uid, bounds.center());
+        input(&ctx, &mut p, uid, "Updated");
+        assert_eq!(
+            p.json["defs"]["entities"][0]["tags"],
+            json!(["Short", "Updated"])
+        );
+        click_action(&ctx, &mut p, uid, ("remove", 1_usize));
+        assert_eq!(p.json["defs"]["entities"][0]["tags"], json!(["Short"]));
+    }
+
+    #[test]
+    fn recalling_a_long_tag_with_the_keyboard_preserves_its_original_spelling() {
+        let mut p = Project::new();
+        let uid = p.add_entity_def("First", 16, 16).unwrap();
+        let other = p.add_entity_def("Second", 16, 16).unwrap();
+        let name = "WaterfallEdge_".repeat(14);
+        p.update_entity_definition(other, &json!({"tags":["Grass",name]}))
+            .unwrap();
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        click_action(&ctx, &mut p, uid, "recall");
+        let out = frame(&ctx, &mut p, uid, vec![]);
+        let display_name = name.to_uppercase();
+        assert!(out.shapes.iter().any(|s| match &s.shape {
+            egui::Shape::Text(t) =>
+                t.galley.text() == display_name
+                    && t.galley.elided
+                    && t.galley.size().x <= FIELD_WIDTH,
+            _ => false,
+        }));
+        for key in [Key::End, Key::Enter] {
+            frame(
+                &ctx,
+                &mut p,
+                uid,
+                vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Default::default(),
+                }],
+            );
+        }
+        assert_eq!(p.json["defs"]["entities"][0]["tags"], json!([name]));
+        assert!(!egui::Popup::is_any_open(&ctx));
+    }
+
     #[test]
     fn adding_tag_cleans_input_and_removing_it_updates_definition() {
         let mut p = Project::new();
@@ -707,7 +779,10 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    app.source_panel(ctx, Panel::Enums);
+                    app.shortcuts(ctx);
+                    if app.panel == Some(Panel::Enums) {
+                        app.source_panel(ctx, Panel::Enums);
+                    }
                 },
             )
         };
@@ -791,6 +866,22 @@ mod tests {
         let recall = frame(&mut app, vec![]);
         assert!(position(&recall, "ENTITY_ONLY").is_none());
         assert!(position(&recall, "EXTERNAL_ONLY").is_none());
+        frame(
+            &mut app,
+            vec![egui::Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert_eq!(app.panel, Some(Panel::Enums));
+        assert!(!egui::Popup::is_any_open(&ctx));
+        click_pos(
+            &mut app,
+            ctx.read_response(recall_id).unwrap().rect.center(),
+        );
         click(&mut app, "SHARED");
         assert_eq!(tags(&app, "enums", 0), json!(["shared"]));
 

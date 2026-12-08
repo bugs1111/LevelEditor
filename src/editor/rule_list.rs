@@ -100,6 +100,22 @@ fn rule_icon_button(
     .inner
 }
 
+fn rule_selection_outline(ui: &egui::Ui, rect: Rect) {
+    let rect = rect.shrink(0.5);
+    ui.painter().extend(egui::Shape::dashed_line(
+        &[
+            rect.left_top(),
+            rect.right_top(),
+            rect.right_bottom(),
+            rect.left_bottom(),
+            rect.left_top(),
+        ],
+        Stroke::new(1_f32, Color32::WHITE),
+        3.,
+        2.,
+    ));
+}
+
 fn rule_popup_frame(ui: &egui::Ui) -> egui::Frame {
     source_controls::context_menu_frame(ui.style())
 }
@@ -308,19 +324,12 @@ impl EditorApp {
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-        if !groups
-            .iter()
-            .any(|group| group["uid"].as_i64() == self.rule_group_uid)
-        {
-            self.rule_group_uid = groups.first().and_then(|g| g["uid"].as_i64());
-            self.rule_uid = None;
-        }
         egui::Frame::new()
             .fill(theme::DARK)
             .stroke(Stroke::new(1_f32, theme::LIGHT))
             .show(ui, |ui| {
                 ui.spacing_mut().scroll = source_controls::scroll_style();
-                let scroll = egui::ScrollArea::vertical()
+                egui::ScrollArea::vertical()
                     .id_salt(("rule-list", uid))
                     .max_height(list_height)
                     .auto_shrink([false, false])
@@ -344,7 +353,7 @@ impl EditorApp {
                                     group["rules"].as_array().map_or(0, Vec::len)
                                 ));
                             }
-                            return false;
+                            return;
                         }
                         let mut insertion = None;
                         for (index, group) in groups.iter().enumerate() {
@@ -393,37 +402,11 @@ impl EditorApp {
                         } else {
                             ui.data_mut(|data| data.remove::<i64>(insertion_id));
                         }
-                        let mut background = ui.available_rect_before_wrap();
-                        background.max.y = ui.clip_rect().max.y;
-                        if !background.is_positive() {
-                            return false;
-                        }
-                        let response = ui.interact(
-                            background,
-                            ui.id().with("rule-list-background"),
-                            Sense::click(),
+                        self.definition_list_paste_menu(
+                            ui,
+                            ClipTarget::RuleGroupList { layer: uid },
                         );
-                        egui::Popup::context_menu(&response)
-                            .gap(10.)
-                            .frame(rule_popup_frame(ui))
-                            .show(|ui| self.rule_list_paste_menu(ui, uid));
-                        response.context_menu_opened()
                     });
-                if scroll.inner {
-                    let rect = scroll.inner_rect;
-                    ui.painter().extend(egui::Shape::dashed_line(
-                        &[
-                            rect.left_top(),
-                            rect.right_top(),
-                            rect.right_bottom(),
-                            rect.left_bottom(),
-                            rect.left_top(),
-                        ],
-                        Stroke::new(1_f32, theme::ACCENT),
-                        3.,
-                        2.,
-                    ));
-                }
             });
     }
 
@@ -547,82 +530,43 @@ impl EditorApp {
                         .all(|&key| reference[key] == d[key])
                 })
             };
-            let mut sorted = tilesets.iter().collect::<Vec<_>>();
-            sorted.sort_by_key(|d| (!compatible(d), d["uid"].as_i64().unwrap_or(-1)));
-            let mut picked = atlas;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.;
-                ui.add_space(1.);
-                ui.spacing_mut().interact_size.y = 29.;
-                ui.spacing_mut().button_padding = egui::vec2(10., 6.);
-                let widgets = &mut ui.visuals_mut().widgets;
-                for style in [
-                    &mut widgets.inactive,
-                    &mut widgets.hovered,
-                    &mut widgets.open,
-                ] {
-                    style.weak_bg_fill = theme::LIGHT;
-                    style.bg_stroke = Stroke::new(1_f32, Color32::from_rgb(115, 127, 157));
-                    style.corner_radius = egui::CornerRadius::same(3);
-                    style.expansion = 0.;
-                }
-                let selected = current
-                    .map(name)
-                    .unwrap_or_else(|| locale::tr(ui, "-- Select a tileset --").into());
-                let picker = source_controls::form_combo(("rule-instance-tileset", view.uid))
-                    .width(width - 2.)
-                    .selected_text(
-                        RichText::new(selected)
-                            .font(theme::TextRole::FormValue.font())
-                            .color(Color32::WHITE),
-                    )
-                    .icon(|ui, rect, _, _| {
-                        let center = rect.center();
-                        ui.painter().add(egui::Shape::line(
-                            vec![
-                                center + egui::vec2(-4., -2.),
-                                center + egui::vec2(0., 2.),
-                                center + egui::vec2(4., -2.),
-                            ],
-                            Stroke::new(1.5_f32, Color32::WHITE),
-                        ));
-                    })
-                    .show_ui(ui, |ui| {
-                        for d in sorted {
-                            if compatible(d) {
-                                ui.selectable_value(&mut picked, d["uid"].as_i64(), name(d));
-                            } else {
-                                ui.add_enabled(
-                                    false,
-                                    egui::Button::selectable(
-                                        false,
-                                        locale::format(
-                                            ui,
-                                            "{name} (INCOMPATIBLE SIZE)",
-                                            &[("name", &name(d))],
-                                        ),
-                                    ),
-                                );
-                            }
-                        }
-                    });
-                let bounds = picker.response.rect;
-                ui.painter().rect_filled(
-                    Rect::from_min_size(bounds.left_bottom(), egui::vec2(bounds.width(), 2.)),
-                    egui::CornerRadius {
-                        sw: 2,
-                        se: 2,
-                        ..Default::default()
-                    },
-                    Color32::from_black_alpha(77),
-                );
-            });
-            if picked != atlas {
+            let mut choices: Vec<_> = tilesets
+                .iter()
+                .filter_map(|d| {
+                    let uid = d["uid"].as_i64()?;
+                    let enabled = compatible(d);
+                    let mut label = name(d);
+                    if !enabled {
+                        label =
+                            locale::format(ui, "{name} (INCOMPATIBLE SIZE)", &[("name", &label)]);
+                    }
+                    Some((uid, label, enabled))
+                })
+                .collect();
+            choices.sort_by_key(|(uid, _, enabled)| (!*enabled, *uid));
+            let index = choices.iter().position(|&(uid, _, _)| Some(uid) == atlas);
+            let options: Vec<_> = choices
+                .iter()
+                .map(|(_, label, enabled)| (label.as_str(), *enabled))
+                .collect();
+            let selected = index.map_or(locale::tr(ui, "-- Select a tileset --"), |i| options[i].0);
+            if let Some(picked) = source_controls::form_select(
+                ui,
+                ("rule-instance-tileset", view.uid),
+                29.,
+                &options,
+                index,
+                selected,
+                source_controls::FormSelectAppearance::Normal,
+            )
+            .map(|i| choices[i].0)
+            .filter(|&uid| Some(uid) != atlas)
+            {
                 self.edit_level("Layer instance tileset changed", view.key, |p| {
                     p.set_layer_tileset_override(
                         view.key,
                         view.index,
-                        picked,
+                        Some(picked),
                         ldtk_core::TilesetRemap::TileIds,
                         false,
                     )
@@ -644,7 +588,6 @@ impl EditorApp {
             return;
         };
         let group_key = (view.uid, gid);
-        let mut open = self.open_rule_groups.contains(&group_key);
         let optional = group["isOptional"] == true;
         let active = if optional {
             view.instance["optionalRules"]
@@ -658,7 +601,6 @@ impl EditorApp {
         let edit_mode =
             ui.data(|data| data.get_temp::<(i64, i64)>(rename_group_id())) == Some((view.uid, gid));
         let mut rename = false;
-        let mut menu_requested = false;
         let mut add = false;
         let biome_id = view.group_key(gid).with("biome-menu");
         let required = group["requiredBiomeValues"]
@@ -732,7 +674,7 @@ impl EditorApp {
                         }
                     }
                     let width = (ui.available_width() - 54. - biome_width).max(32.);
-                    if edit_mode {
+                    let name_response = if edit_mode {
                         let mut done = false;
                         let name = super::source_controls::edit_text(
                             ui,
@@ -766,6 +708,7 @@ impl EditorApp {
                                 p.update_auto_rule_group(view.uid, gid, &json!({"name":name}))
                             });
                         }
+                        None
                     } else {
                         let (rect, response) =
                             ui.allocate_exact_size(egui::vec2(width, GROUP_HEIGHT), Sense::click());
@@ -815,18 +758,14 @@ impl EditorApp {
                             text_color,
                         );
                         if response.clicked() {
-                            open = !open;
+                            if !self.open_rule_groups.remove(&group_key) {
+                                self.open_rule_groups.insert(group_key);
+                            }
                             self.rule_group_uid = Some(gid);
                             self.rule_uid = None;
-                            self.clipboard_focus(ui.ctx(), target.clone());
                         }
-                        egui::Popup::context_menu(&response)
-                            .gap(10.)
-                            .frame(rule_popup_frame(ui))
-                            .show(|ui| {
-                                self.rule_group_menu(ui, view, group, gid, &target, &mut rename)
-                            });
-                    }
+                        Some(response)
+                    };
                     if biome_width > 0. {
                         let (rect, response) = ui.allocate_exact_size(
                             egui::vec2(biome_width, GROUP_HEIGHT),
@@ -866,18 +805,20 @@ impl EditorApp {
                     }
                     let menu = compact_button(
                         ui,
-                        "⋮",
+                        "",
                         [27., GROUP_HEIGHT],
                         if active { color } else { Color32::TRANSPARENT },
                     );
-                    egui::Popup::menu(&menu)
-                        .align(egui::RectAlign::BOTTOM_END)
-                        .gap(2.)
-                        .frame(rule_popup_frame(ui))
-                        .show(|ui| {
-                            self.rule_group_menu(ui, view, group, gid, &target, &mut rename)
-                        });
-                    menu_requested = menu.clicked();
+                    if row_actions_menu(
+                        ui,
+                        menu,
+                        name_response.as_ref(),
+                        egui::RectAlign::BOTTOM_END,
+                        |ui| self.rule_group_menu(ui, view, group, gid, &target, &mut rename),
+                    ) {
+                        self.rule_group_uid = Some(gid);
+                        self.rule_uid = None;
+                    }
                 })
             });
         let frame = ui.ctx().cumulative_frame_nr();
@@ -890,20 +831,14 @@ impl EditorApp {
             });
             self.rule_group_biome_menu(ui, view, group, gid, biome_id, anchor);
         }
-        if menu_requested {
-            self.rule_group_uid = Some(gid);
-            self.rule_uid = None;
+        if self.rule_group_uid == Some(gid) && self.rule_uid.is_none() {
+            rule_selection_outline(ui, header.response.rect);
         }
         if rename {
             ui.data_mut(|d| d.insert_temp(rename_group_id(), (view.uid, gid)));
         }
         if add && self.insert_rule(view.uid, gid, 0) {
-            open = true;
-        }
-        if open {
             self.open_rule_groups.insert(group_key);
-        } else {
-            self.open_rule_groups.remove(&group_key);
         }
         if let Some(payload) = header.response.dnd_release_payload::<(i64, i64)>()
             && payload.0 == view.uid
@@ -921,7 +856,7 @@ impl EditorApp {
                 p.move_auto_rule_to_group(view.uid, payload.1, gid, payload.2, 0)
             });
         }
-        if !open {
+        if !self.open_rule_groups.contains(&group_key) {
             return;
         }
         let managed = group["usesWizard"] == true;
@@ -1411,12 +1346,8 @@ impl EditorApp {
                         self.rule_hover = Some((view.uid, gid, Some(rid)));
                     }
                     if response.clicked() {
-                        self.clipboard_focus(ui.ctx(), target.clone());
                         self.begin_rule_edit(view.uid, gid, rid);
                     }
-                    egui::Popup::context_menu(&response)
-                        .frame(rule_popup_frame(ui))
-                        .show(|ui| self.clipboard_menu(ui, target.clone()));
                     ui.add_space(10.);
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(2., 2.);
@@ -1577,25 +1508,27 @@ impl EditorApp {
                         });
                     });
                     ui.add_space(3.);
-                    let menu = rule_icon_button(
+                    let menu = compact_button(ui, "", [33., 32.], Color32::from_black_alpha(25));
+                    if row_actions_menu(
                         ui,
-                        egui::include_image!("../../assets/icons/contextMenu.svg"),
-                        [33., 32.],
-                        Color32::from_black_alpha(25),
-                    );
-                    egui::Popup::menu(&menu)
-                        .align(egui::RectAlign::BOTTOM_END)
-                        .frame(rule_popup_frame(ui))
-                        .show(|ui| {
+                        menu,
+                        Some(&response),
+                        egui::RectAlign::BOTTOM_END,
+                        |ui| {
                             self.clipboard_menu(ui, target.clone());
-                        });
+                        },
+                    ) {
+                        self.rule_group_uid = Some(gid);
+                        self.rule_uid = Some(rid);
+                    }
                 })
             })
             .response;
         if !managed {
             let hovered = ui.rect_contains_pointer(row.rect);
             if hovered && ui.input(|input| input.pointer.any_pressed()) {
-                self.last_rule_list_row = Some(rid);
+                self.rule_group_uid = Some(gid);
+                self.rule_uid = Some(rid);
             }
             if self.rule_draft.is_none() && ui.memory(|memory| memory.top_modal_layer().is_none()) {
                 let target = RuleInsertion {
@@ -1615,20 +1548,8 @@ impl EditorApp {
                 }
             }
         }
-        if self.last_rule_list_row == Some(rid) {
-            let rect = row.rect.shrink(0.5);
-            ui.painter().extend(egui::Shape::dashed_line(
-                &[
-                    rect.left_top(),
-                    rect.right_top(),
-                    rect.right_bottom(),
-                    rect.left_bottom(),
-                    rect.left_top(),
-                ],
-                Stroke::new(1_f32, Color32::WHITE),
-                3.,
-                2.,
-            ));
+        if self.rule_uid == Some(rid) {
+            rule_selection_outline(ui, row.rect);
         }
         if changed(&patch) {
             self.edit("Rule changed", |p| {
@@ -2213,6 +2134,7 @@ mod tests {
     #[test]
     fn right_click_in_empty_rule_list_reads_system_clipboard() {
         let ctx = egui::Context::default();
+        locale::set(&ctx, locale::Language::SimplifiedChinese);
         let mut p = Project::new();
         let layer = p.add_layer("Ground", "IntGrid", 16).unwrap();
         p.json["defs"]["tilesets"] = json!([{"uid":400,"tileGridSize":16,"pxWid":32,"pxHei":32}]);
@@ -2230,13 +2152,18 @@ mod tests {
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(
                         egui::Pos2::ZERO,
-                        egui::vec2(380., 660.),
+                        egui::vec2(1000., 660.),
                     )),
                     events,
                     ..Default::default()
                 },
                 |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| app.rule_list(ui, 655.));
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let bounds = Rect::from_min_size(ui.cursor().min, egui::vec2(360., 655.));
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(bounds), |ui| {
+                            app.rule_list(ui, 655.);
+                        });
+                    });
                 },
             )
         };
@@ -2253,6 +2180,28 @@ mod tests {
             output.viewport_output[&egui::ViewportId::ROOT]
                 .commands
                 .contains(&egui::ViewportCommand::RequestPaste)
+        );
+        let menu = render(vec![]);
+        let right = menu
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::LineSegment { points, stroke } if stroke.color == theme::ACCENT => {
+                    Some(points[0].x.max(points[1].x))
+                }
+                _ => None,
+            })
+            .reduce(f32::max)
+            .expect("paste target outline");
+        assert!(
+            (350. ..380.).contains(&right),
+            "outline extends to x={right}"
+        );
+
+        assert!(
+            menu.shapes.iter().any(
+                |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "粘贴规则组")
+            )
         );
     }
 }

@@ -2,6 +2,19 @@ use serde_json::{Value, json};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
+pub(super) fn tag_group_state_key(
+    project: &str,
+    list: impl std::fmt::Display,
+    tag: Option<&str>,
+) -> String {
+    // Preserve the original key for untagged items and all unambiguous named tags.
+    match tag {
+        Some("null") => format!("{project}_{list}_named_tag_null"),
+        Some(tag) => format!("{project}_{list}_tag_{tag}"),
+        None => format!("{project}_{list}_tag_null"),
+    }
+}
+
 /// Normal window bounds in OS logical pixels, independent of editor UI zoom.
 #[derive(Default, serde::Deserialize, serde::Serialize)]
 #[serde(default)]

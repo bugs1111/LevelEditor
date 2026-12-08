@@ -74,7 +74,7 @@ fn background_position_controls(
     patch: &mut Value,
 ) {
     let current = text(level, "bgPos", "Cover");
-    let mut mode = current.to_owned();
+    let mut mode = current;
     let pivot = [
         level["bgPivotX"].as_f64().unwrap_or(0.5),
         level["bgPivotY"].as_f64().unwrap_or(0.5),
@@ -87,23 +87,19 @@ fn background_position_controls(
         ui.spacing_mut().item_spacing.x = 4.;
         ui.spacing_mut().interact_size.y = 42.;
         let width = (ui.available_width() - 154.).clamp(80., 160.);
-        let label = BACKGROUND_POSITIONS
-            .iter()
-            .find(|(value, _)| *value == current)
-            .map_or(current, |(_, label)| locale::tr(ui, label));
         ui.allocate_ui_with_layout(
             egui::vec2(width, 42.),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
-                source_controls::form_combo("bgPos")
-                    .width(width)
-                    .truncate()
-                    .selected_text(RichText::new(label).font(theme::TextRole::FormValue.font()))
-                    .show_ui(ui, |ui| {
-                        for (value, label) in BACKGROUND_POSITIONS {
-                            ui.selectable_value(&mut mode, value.into(), locale::tr(ui, label));
-                        }
-                    });
+                ui.set_max_width(width);
+                mode = source_controls::form_choice(
+                    ui,
+                    "bgPos",
+                    42.,
+                    current,
+                    BACKGROUND_POSITIONS.into_iter(),
+                )
+                .unwrap_or(current);
             },
         );
         if image_size.is_some() {
@@ -129,7 +125,7 @@ fn background_position_controls(
             level["pxWid"].as_f64().unwrap_or(256.),
             level["pxHei"].as_f64().unwrap_or(256.),
         ];
-        let (_, crop) = ldtk_core::exports::background_image_layout(level_size, image_size, &mode);
+        let (_, crop) = ldtk_core::exports::background_image_layout(level_size, image_size, mode);
         choice = background_pivot_inputs(ui, id, pivot, crop.map(f64::trunc));
     }
     if let Some([x, y]) = choice {
@@ -250,10 +246,6 @@ fn level_action_button(
     )
 }
 
-fn world_selector_id() -> egui::Id {
-    egui::Id::new("world-form-selector")
-}
-
 fn world_selector(
     ui: &mut egui::Ui,
     worlds: &[(usize, String)],
@@ -267,9 +259,6 @@ fn world_selector(
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.set_max_width(width);
-            let salt = "world-properties";
-            let id = ui.make_persistent_id(egui::Id::new(salt));
-            ui.data_mut(|data| data.insert_temp(world_selector_id(), id));
             let options: Vec<_> = worlds
                 .iter()
                 .map(|(_, name)| (name.as_str(), None))
@@ -279,7 +268,7 @@ fn world_selector(
                 .position(|(index, _)| Some(*index) == current_world);
             source_controls::form_select(
                 ui,
-                salt,
+                "world-properties",
                 height,
                 &options,
                 current,
@@ -465,11 +454,6 @@ fn depth_moves(depth: i64, other_depths: impl Iterator<Item = i64>) -> (bool, bo
 }
 
 impl EditorApp {
-    pub(in crate::app) fn world_selector_open(ctx: &egui::Context) -> bool {
-        ctx.data(|data| data.get_temp::<egui::Id>(world_selector_id()))
-            .is_some_and(|id| egui::ComboBox::is_open(ctx, id))
-    }
-
     pub(in crate::app) fn move_selected_level_world_depth(&mut self, delta: i64) {
         let (Some(project), Some(key)) = (&self.project, self.selected) else {
             return;
@@ -1879,6 +1863,138 @@ mod tests {
         );
         assert_eq!(app.project.as_ref().unwrap().json, before);
     }
+    #[test]
+    fn world_layout_returns_keyboard_focus_after_cancel_and_confirm() {
+        let (mut app, ctx) = editor();
+        let initial = frame(&mut app, &ctx, Panel::World, vec![]);
+        let caption = label(&initial, WORLD_LAYOUTS[0].1);
+        let mut press = |key_code| {
+            frame(
+                &mut app,
+                &ctx,
+                Panel::World,
+                vec![key(key_code, egui::Modifiers::NONE)],
+            )
+        };
+        let trigger = (0..70)
+            .find_map(|_| {
+                press(Key::Tab);
+                let id = ctx.memory(|m| m.focused())?;
+                ctx.read_response(id)?.rect.contains(caption).then_some(id)
+            })
+            .expect("world layout is reachable by keyboard");
+        for close in [Key::Escape, Key::Enter] {
+            press(Key::Enter);
+            assert!(ui_fields::enum_picker::is_open(&ctx));
+            press(Key::ArrowDown);
+            press(close);
+            assert!(!ui_fields::enum_picker::is_open(&ctx));
+            assert!(
+                ctx.memory(|m| m.has_focus(trigger)),
+                "closed with {close:?}"
+            );
+        }
+        // Pointer-opened pickers should let the user resume using editor shortcuts.
+        click(&mut app, &ctx, Panel::World, WORLD_LAYOUTS[1].1);
+        frame(
+            &mut app,
+            &ctx,
+            Panel::World,
+            vec![key(Key::Escape, egui::Modifiers::NONE)],
+        );
+        assert!(!ctx.memory(|m| m.has_focus(trigger)));
+        assert_eq!(
+            app.project.as_ref().unwrap().json["worldLayout"],
+            "GridVania"
+        );
+    }
+
+    #[test]
+    fn world_layout_elides_long_captions_and_shows_the_full_label_on_hover() {
+        let (mut app, ctx) = editor();
+        ctx.style_mut(|s| s.interaction.tooltip_delay = 0.);
+        let (layout, caption) = WORLD_LAYOUTS[1];
+        app.project.as_mut().unwrap().json["worldLayout"] = json!(layout);
+        let initial = frame(&mut app, &ctx, Panel::World, vec![]);
+        let pos = label(&initial, caption);
+        frame(
+            &mut app,
+            &ctx,
+            Panel::World,
+            vec![egui::Event::PointerMoved(pos)],
+        );
+        frame(&mut app, &ctx, Panel::World, vec![]);
+        let hover = frame(&mut app, &ctx, Panel::World, vec![]);
+        let captions: Vec<_> = hover
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == caption => Some(t.galley.elided),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(captions, [true, false], "clipped field and full tooltip");
+    }
+
+    #[test]
+    fn world_layout_picker_commits_the_last_move_before_enter() {
+        let (mut app, ctx) = editor();
+        click(&mut app, &ctx, Panel::World, WORLD_LAYOUTS[0].1);
+        let events = [Key::ArrowDown, Key::ArrowDown, Key::Enter, Key::ArrowUp]
+            .map(|k| key(k, egui::Modifiers::NONE));
+        frame(&mut app, &ctx, Panel::World, events.to_vec());
+        assert_eq!(
+            app.project.as_ref().unwrap().json["worldLayout"],
+            "LinearHorizontal"
+        );
+    }
+
+    #[test]
+    fn clearing_world_layout_search_keeps_the_saved_layout_on_enter() {
+        let (mut app, ctx) = editor();
+        let (layout, caption) = WORLD_LAYOUTS[2];
+        app.project.as_mut().unwrap().json["worldLayout"] = json!(layout);
+        for (query, expected_row) in [("GridVania", WORLD_LAYOUTS[1].1), ("zzz", "No matches")] {
+            click(&mut app, &ctx, Panel::World, caption);
+            let filtered = frame(
+                &mut app,
+                &ctx,
+                Panel::World,
+                vec![egui::Event::Text(query.into())],
+            );
+            label(&filtered, expected_row);
+            frame(
+                &mut app,
+                &ctx,
+                Panel::World,
+                vec![
+                    key(Key::A, egui::Modifiers::COMMAND),
+                    key(Key::Backspace, egui::Modifiers::NONE),
+                ],
+            );
+            let restored = frame(&mut app, &ctx, Panel::World, vec![]);
+            assert!(
+                restored
+                    .shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, egui::Shape::Text(t)
+                        if t.galley.text() == WORLD_LAYOUTS[3].1
+                            && s.clip_rect.contains_rect(t.galley.rect.translate(t.pos.to_vec2()))
+                    )),
+                "last layout should be fully visible after clearing search"
+            );
+            frame(
+                &mut app,
+                &ctx,
+                Panel::World,
+                vec![key(Key::Enter, egui::Modifiers::NONE)],
+            );
+            assert!(!ui_fields::enum_picker::is_open(&ctx));
+            assert_eq!(app.project.as_ref().unwrap().json["worldLayout"], layout);
+            assert!(!app.history.can_undo());
+        }
+    }
+
     #[test]
     fn source_world_layout_picker_filters_and_commits_from_keyboard() {
         let (mut app, ctx) = editor();

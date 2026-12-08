@@ -780,43 +780,15 @@ impl EditorApp {
         let name = tags.get(*selected as usize).map_or(all, String::as_str);
         let width = ui.available_width() - 2.;
         let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 28.), Sense::click());
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, ui.is_enabled(), name)
-        });
         let id = Self::layer_filter_popup_id();
-        let open = egui::Popup::is_id_open(ui.ctx(), id);
-        let stroke = if open || response.hovered() {
-            Color32::WHITE
-        } else {
-            Color32::from_rgb(115, 127, 157)
-        };
-        let painter = ui.painter();
-        painter.rect(
+        panels::source_controls::paint_select_button(
+            ui,
             rect,
-            3.,
-            theme::DARK,
-            Stroke::new(1_f32, stroke),
-            StrokeKind::Inside,
+            &response,
+            egui::Popup::is_id_open(ui.ctx(), id),
+            name,
+            None,
         );
-        let text_rect = rect.shrink2(egui::vec2(7., 0.));
-        painter
-            .with_clip_rect(text_rect.with_max_x(rect.right() - 20.))
-            .text(
-                text_rect.left_center(),
-                Align2::LEFT_CENTER,
-                name,
-                FontId::proportional(12.),
-                theme::LIGHT,
-            );
-        let arrow = rect.right_center() - egui::vec2(9., 0.);
-        painter.add(egui::Shape::line(
-            vec![
-                arrow + egui::vec2(-4., -2.),
-                arrow + egui::vec2(0., 2.),
-                arrow + egui::vec2(4., -2.),
-            ],
-            Stroke::new(1.5_f32, theme::LIGHT),
-        ));
 
         let options = std::iter::once(all)
             .chain(tags.iter().map(String::as_str))
@@ -918,12 +890,15 @@ impl EditorApp {
                             } else {
                                 Color32::WHITE
                             };
-                            let galley = ui.painter().layout_no_wrap(
-                                tag.to_owned(),
+                            let max_width = ui.available_width();
+                            let galley = panels::source_controls::single_line_galley(
+                                ui,
+                                max_width - 14.,
+                                tag,
                                 font.clone(),
                                 foreground,
                             );
-                            let width = galley.size().x.max(2. * font.size) + 14.;
+                            let width = (galley.size().x.max(2. * font.size) + 14.).min(max_width);
                             let (rect, response) =
                                 ui.allocate_exact_size(egui::vec2(width, 23.), Sense::click());
                             response.widget_info(|| {
@@ -934,7 +909,7 @@ impl EditorApp {
                                     tag,
                                 )
                             });
-                            let border = if active || response.hovered() {
+                            let border = if active || response.hovered() || response.has_focus() {
                                 theme::ACCENT
                             } else {
                                 theme::LIGHT
@@ -950,6 +925,9 @@ impl EditorApp {
                                 Stroke::new(1_f32, border),
                                 StrokeKind::Inside,
                             );
+                            if galley.elided {
+                                response.clone().detail_tooltip(tag);
+                            }
                             ui.painter().galley(
                                 rect.center() - galley.size() * 0.5,
                                 galley,
@@ -1482,6 +1460,14 @@ impl EditorApp {
                             Sense::click(),
                         );
                         let row = Rect::from_min_max(rect.min, rect.max - egui::vec2(2., 0.));
+                        response.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::WidgetType::SelectableLabel,
+                                response.enabled(),
+                                active,
+                                name,
+                            )
+                        });
                         let fade = |color| theme::DARK.lerp_to_gamma(color, alpha);
                         if active && custom.is_none() {
                             let shadow = egui::epaint::Shadow {
@@ -1514,7 +1500,9 @@ impl EditorApp {
                                 Stroke::new(1_f32, fade(Color32::from_rgb(255, 223, 77))),
                                 StrokeKind::Inside,
                             );
-                        } else if ui.is_enabled() && ui.rect_contains_pointer(row) {
+                        } else if ui.is_enabled()
+                            && (ui.rect_contains_pointer(row) || response.has_focus())
+                        {
                             ui.painter().rect_stroke(
                                 row,
                                 0.,
@@ -1550,13 +1538,6 @@ impl EditorApp {
                                 Vec2::splat(20.8),
                             ),
                         );
-                        ui.painter().text(
-                            rect.left_center() + egui::vec2(59.5, 0.),
-                            Align2::LEFT_CENTER,
-                            name,
-                            FontId::proportional(13.333),
-                            foreground,
-                        );
                         let eye =
                             Rect::from_min_max(egui::pos2(row.right() - 28.8, row.top()), row.max);
                         visibility_rows.push((*index, row, eye));
@@ -1578,6 +1559,16 @@ impl EditorApp {
                         let rule_rect = Rect::from_center_size(
                             rect.right_center() - egui::vec2(51.0, 0.0),
                             egui::vec2(43.0, 26.0),
+                        );
+                        let controls_left = if auto { rule_rect.left() } else { eye.left() };
+                        let elided = panels::source_controls::single_line_text(
+                            ui,
+                            row.with_min_x(row.left() + 59.5)
+                                .with_max_x(controls_left - 4.),
+                            Align2::LEFT_CENTER,
+                            name,
+                            theme::TextRole::FormValue.font(),
+                            foreground,
                         );
                         let mut menu_response = response.union(eye_response);
                         let mac_context =
@@ -1611,17 +1602,23 @@ impl EditorApp {
                             }
                             menu_response = menu_response.union(r);
                         }
-                        if response.clicked() && !mac_context {
-                            let pointer =
-                                ui.input(|i| i.pointer.interact_pos().unwrap_or_default());
-                            let on_control =
-                                eye.contains(pointer) || (auto && rule_rect.contains(pointer));
-                            if !on_control {
-                                self.switch_layer(*index);
-                            }
+                        if response.clicked()
+                            && !mac_context
+                            && !response.interact_pointer_pos().is_some_and(|pos| {
+                                eye.contains(pos) || (auto && rule_rect.contains(pos))
+                            })
+                        {
+                            self.switch_layer(*index);
                         }
                         ui.set_opacity(opacity);
-                        response.detail_tooltip(text(def, "doc", ""));
+                        if response.hovered() {
+                            let doc = text(def, "doc", "");
+                            if elided && !doc.is_empty() && doc != name {
+                                response.detail_tooltip(format!("{name}\n{doc}"));
+                            } else {
+                                response.detail_tooltip(if elided { name } else { doc });
+                            }
+                        }
                         self.layer_context_menu(&menu_response, *index, *uid, auto, mac_context);
                         ui.add_space(1.);
                     }
@@ -1663,15 +1660,26 @@ impl EditorApp {
                     .inner_margin(2)
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.x = 2.;
+                        // Allow wide glyphs to use spare canvas space without crowding out other tabs.
+                        let available = ctx.content_rect().right() - ui.next_widget_position().x;
+                        let max_width = (available / worlds.len() as f32 - 2.).max(42.);
                         ui.horizontal(|ui| {
                             for (index, world) in worlds.iter().enumerate() {
                                 let name = text(world, "identifier", "World");
                                 let active = self.active_world == Some(index);
+                                let caption = panels::source_controls::single_line_galley(
+                                    ui,
+                                    max_width - 2.,
+                                    &short_world_name(name),
+                                    FontId::new(12., egui::FontFamily::Name("heading".into())),
+                                    Color32::PLACEHOLDER,
+                                );
+                                let width = (caption.size().x + 2.).clamp(42., max_width);
                                 let (rect, response) =
-                                    ui.allocate_exact_size(egui::vec2(42., 26.), Sense::click());
+                                    ui.allocate_exact_size(egui::vec2(width, 26.), Sense::click());
                                 let (fill, border, text_color) = if active {
                                     (theme::ACCENT, theme::LIGHT, Color32::BLACK)
-                                } else if response.hovered() {
+                                } else if response.hovered() || response.has_focus() {
                                     (Color32::TRANSPARENT, Color32::WHITE, Color32::WHITE)
                                 } else {
                                     (Color32::TRANSPARENT, theme::LIGHT, theme::ACCENT)
@@ -1691,13 +1699,12 @@ impl EditorApp {
                                     Stroke::new(1_f32, border),
                                     StrokeKind::Inside,
                                 );
-                                ui.painter().with_clip_rect(rect.shrink(1.)).text(
-                                    rect.center(),
-                                    Align2::CENTER_CENTER,
-                                    short_world_name(name),
-                                    FontId::new(12., egui::FontFamily::Name("heading".into())),
-                                    text_color,
-                                );
+                                if caption.elided || caption.text() != name {
+                                    response.clone().detail_tooltip(name);
+                                }
+                                let pos = rect.center() - caption.size() * 0.5;
+                                ui.painter_at(rect.shrink(1.))
+                                    .galley(pos, caption, text_color);
                                 if response
                                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                                     .clicked()
@@ -2654,18 +2661,36 @@ mod tests {
         app.set_project(project);
         app_frame(&mut app, &ctx, vec![]);
         let output = app_frame(&mut app, &ctx, vec![]);
-        for (label, x) in [("NoHa02", 325.), ("awayre", 369.)] {
-            assert!(
-                output.shapes.iter().any(|shape| {
-                    matches!(&shape.shape, egui::Shape::Text(text)
-                    if text.galley.text() == label
-                        && ((text.pos + text.galley.size() * 0.5)
-                            .distance(egui::pos2(x, 19.))) < 1.0)
-                }),
-                "missing world tab {label}"
-            );
-        }
-        app_click(&mut app, &ctx, egui::pos2(369., 19.));
+        let caption = |label| {
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(t) if t.galley.text() == label && !t.galley.elided => {
+                        Some(Rect::from_min_size(t.pos, t.galley.size()))
+                    }
+                    _ => None,
+                })
+                .expect("world abbreviation")
+        };
+        let first_tab = caption("NoHa02");
+        let away_tab = caption("awayre");
+        assert!(first_tab.left() >= SIDEBAR_WIDTH && first_tab.right() < away_tab.left());
+        assert!((first_tab.center().y - 19.).abs() < 1.);
+        assert!((away_tab.center().y - 19.).abs() < 1.);
+        ctx.style_mut(|style| style.interaction.tooltip_delay = 0.);
+        let tab = away_tab.center();
+        app_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(tab)]);
+        app_frame(&mut app, &ctx, vec![]);
+        let hovered = app_frame(&mut app, &ctx, vec![]);
+        assert!(
+            hovered.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(t) if t.galley.text() == "awayrealm"
+                    && t.galley.job.sections[0].format.color == theme::HELP_TEXT
+            )),
+            "a compact world tab must reveal the original identifier"
+        );
+        app_click(&mut app, &ctx, tab);
         assert!(app.world);
         assert_eq!(app.active_world, Some(away));
         assert_eq!(app.selected, Some(first));
@@ -2673,7 +2698,7 @@ mod tests {
         app.navigate_level(second, false);
         app.zen = true;
         app_frame(&mut app, &ctx, vec![]);
-        app_click(&mut app, &ctx, egui::pos2(369., 19.));
+        app_click(&mut app, &ctx, tab);
         assert_eq!(
             app.selected,
             Some(first),
@@ -2683,6 +2708,25 @@ mod tests {
         assert_eq!(app.panel, None);
         assert_eq!(app.project.as_ref().unwrap().json, original);
         assert!(!app.dirty);
+    }
+
+    #[test]
+    fn world_tabs_use_spare_width_for_wide_abbreviations() {
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        let mut project = Project::new();
+        project.add_world("WWWWWW_Harbor").unwrap();
+        let mut app = EditorApp::empty();
+        app.set_project(project);
+        app_frame(&mut app, &ctx, vec![]);
+        let output = app_frame(&mut app, &ctx, vec![]);
+        assert!(
+            output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(t) if t.galley.text() == "WWWWWW" && !t.galley.elided
+                    && shape.clip_rect.contains_rect(Rect::from_min_size(t.pos, t.galley.size()))
+            )),
+            "the six-letter abbreviation should fit on a wide canvas"
+        );
     }
 
     #[test]
@@ -3477,7 +3521,7 @@ mod tests {
         app_frame(&mut app, &ctx, vec![]);
         app_frame(&mut app, &ctx, vec![]);
         app_click(&mut app, &ctx, egui::pos2(135., 241.));
-        assert_eq!(app.last_rule_list_row, Some(original));
+        assert_eq!(app.rule_uid, Some(original));
         for original_index in [1, 0] {
             let pointer = egui::Event::PointerMoved(egui::pos2(135., 241.));
             app_frame(&mut app, &ctx, vec![pointer.clone()]);
@@ -3514,20 +3558,17 @@ mod tests {
             let rules = def["autoRuleGroups"][0]["rules"].as_array().unwrap();
             assert_eq!(rules.len(), 3);
             assert_eq!(rules[original_index]["uid"], original);
-            assert_eq!(
-                rules[1 - original_index]["uid"],
-                app.last_rule_list_row.unwrap()
-            );
+            assert_eq!(rules[1 - original_index]["uid"], app.rule_uid.unwrap());
             assert_eq!(rules[2]["uid"], neighbor);
             app.finish_rule_edit();
             app_frame(&mut app, &ctx, vec![]);
         }
         app_click(&mut app, &ctx, egui::pos2(135., 241.));
-        assert_eq!(app.last_rule_list_row, Some(original));
+        assert_eq!(app.rule_uid, Some(original));
         app.show_panel(None);
         app_frame(&mut app, &ctx, vec![]);
         app.show_panel(Some(Panel::Rules));
-        assert_eq!(app.last_rule_list_row, None);
+        assert_eq!(app.rule_uid, None);
     }
     #[test]
     fn remapping_a_rule_group_waits_for_the_name_confirmation() {
@@ -3749,6 +3790,97 @@ mod tests {
             )
             .unwrap();
         (project, generated, atlas)
+    }
+
+    #[test]
+    fn sidebar_layer_names_fit_before_controls_and_preserve_documentation() {
+        let name = "Northern_Harbor_Long_Waterfall_Entrance_Background";
+        let doc = "Only the northern shore uses this layer.";
+        let (mut project, generated, _) = generated_layer_project();
+        project
+            .update_layer_properties(
+                generated,
+                &serde_json::json!({
+                    "identifier": name, "doc": doc
+                }),
+            )
+            .unwrap();
+        let mut app = EditorApp::empty();
+        app.set_project(project);
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        app_frame(&mut app, &ctx, vec![]);
+        ctx.style_mut(|style| style.interaction.tooltip_delay = 0.);
+        let output = app_frame(&mut app, &ctx, vec![]);
+        let caption = output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == name => Some(t),
+                _ => None,
+            })
+            .expect("layer caption");
+        let bounds = Rect::from_min_size(caption.pos, caption.galley.size());
+        assert!(caption.galley.elided && bounds.right() <= SIDEBAR_WIDTH - 72.5);
+        app_frame(
+            &mut app,
+            &ctx,
+            vec![egui::Event::PointerMoved(bounds.center())],
+        );
+        app_frame(&mut app, &ctx, vec![]);
+        let hovered = app_frame(&mut app, &ctx, vec![]);
+        let full = format!("{name}\n{doc}");
+        assert!(
+            hovered
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t)
+            if t.galley.text() == full && !t.galley.elided))
+        );
+    }
+
+    #[test]
+    fn keyboard_activation_of_layer_row_is_independent_of_pointer_over_eye() {
+        let (project, _, _) = generated_layer_project();
+        let mut app = EditorApp::empty();
+        app.set_project(project);
+        app.switch_layer(1);
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        app_frame(&mut app, &ctx, vec![]);
+        app_frame(
+            &mut app,
+            &ctx,
+            vec![egui::Event::PointerMoved(egui::pos2(100., 55.))],
+        );
+        let hovered = ctx.interaction_snapshot(|s| s.hovered.clone());
+        let row = hovered
+            .into_iter()
+            .find_map(|id| {
+                ctx.read_response(id)
+                    .filter(|r| r.sense.senses_click() && r.rect.height() == 31.)
+            })
+            .expect("layer row");
+        row.request_focus();
+        app_frame(
+            &mut app,
+            &ctx,
+            vec![egui::Event::PointerMoved(egui::pos2(284., 55.))],
+        );
+        app_frame(
+            &mut app,
+            &ctx,
+            vec![egui::Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert_eq!(app.layer, 0);
+        assert!(app.layer_visible(app.selected.unwrap(), 0));
+        assert!(app.panel.is_none() && !app.dirty);
     }
 
     #[test]

@@ -132,91 +132,96 @@ fn tileset_tag_enum_picker(
     project: &Project,
     current: Option<i64>,
 ) -> Option<Option<i64>> {
-    let local = project.json["defs"]["enums"]
+    use source_controls::FormSelectOption;
+    use std::collections::BTreeMap;
+
+    let none = locale::tr(ui, "-- None --");
+    let mut selected = none;
+    let mut local = BTreeMap::<Option<&str>, Vec<(i64, &str)>>::new();
+    for def in project.json["defs"]["enums"]
         .as_array()
         .into_iter()
-        .flatten();
-    let external = project.json["defs"]["externalEnums"]
-        .as_array()
-        .into_iter()
-        .flatten();
-    let all = local.clone().chain(external.clone());
-    let selected = all
-        .clone()
-        .find(|e| e["uid"].as_i64() == current)
-        .map(|e| text(e, "identifier", "-- None --"))
-        .unwrap_or_else(|| locale::tr(ui, "-- None --"));
-    let mut tag_names = local
-        .clone()
-        .flat_map(|e| e["tags"].as_array().into_iter().flatten())
-        .filter_map(Value::as_str)
-        .collect::<Vec<_>>();
-    tag_names.sort_by_key(|tag| tag.to_lowercase());
-    tag_names.dedup();
-    let mut groups: Vec<(&str, Vec<(&Value, bool)>)> = Vec::new();
-    let untagged = local
-        .clone()
-        .filter(|e| e["tags"].as_array().is_none_or(|tags| tags.is_empty()))
-        .map(|e| (e, false))
-        .collect::<Vec<_>>();
-    if !untagged.is_empty() {
-        groups.push((locale::tr(ui, "Untagged"), untagged));
-    }
-    for tag in tag_names {
-        groups.push((
-            tag,
-            local
-                .clone()
-                .filter(|e| {
-                    e["tags"]
-                        .as_array()
-                        .is_some_and(|tags| tags.iter().any(|v| v == tag))
-                })
-                .map(|e| (e, false))
-                .collect(),
-        ));
-    }
-    let mut sources = external
-        .clone()
-        .map(|e| text(e, "externalRelPath", "External enums"))
-        .collect::<Vec<_>>();
-    sources.sort_unstable();
-    sources.dedup();
-    for source in sources {
-        groups.push((
-            source,
-            external
-                .clone()
-                .filter(|e| text(e, "externalRelPath", "External enums") == source)
-                .map(|e| (e, true))
-                .collect(),
-        ));
-    }
-    let mut next = current;
-    source_controls::form_combo("tileset-tag-source-enum")
-        .width(ui.available_width().min(465.))
-        .selected_text(RichText::new(selected).font(theme::TextRole::FormValue.font()))
-        .show_ui(ui, |ui| {
-            ui.selectable_value(&mut next, None, locale::tr(ui, "-- None --"));
-            for (name, entries) in &groups {
-                if groups.len() > 1 {
-                    ui.label(*name);
-                }
-                for (e, is_external) in entries {
-                    if *is_external {
-                        let label = locale::format(
-                            ui,
-                            "{name} (unsupported external enum)",
-                            &[("name", text(e, "identifier", ""))],
-                        );
-                        ui.add_enabled(false, egui::Button::new(label));
-                    } else if let Some(uid) = e["uid"].as_i64() {
-                        ui.selectable_value(&mut next, Some(uid), text(e, "identifier", ""));
-                    }
-                }
+        .flatten()
+    {
+        let Some(uid) = def["uid"].as_i64() else {
+            continue;
+        };
+        let name = text(def, "identifier", "");
+        if Some(uid) == current {
+            selected = name;
+        }
+        let mut tags = def["tags"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .peekable();
+        if tags.peek().is_none() {
+            local.entry(None).or_default().push((uid, name));
+        }
+        for tag in tags {
+            let group = local.entry(Some(tag)).or_default();
+            if group.last() != Some(&(uid, name)) {
+                group.push((uid, name));
             }
-        });
-    (next != current).then_some(next)
+        }
+    }
+    let mut external = BTreeMap::<&str, Vec<(Option<i64>, String)>>::new();
+    for def in project.json["defs"]["externalEnums"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let uid = def["uid"].as_i64();
+        let name = text(def, "identifier", "");
+        if current.is_some() && current == uid {
+            selected = name;
+        }
+        let source = text(def, "externalRelPath", locale::tr(ui, "External enums"));
+        let label = locale::format(ui, "{name} (unsupported external enum)", &[("name", name)]);
+        external.entry(source).or_default().push((uid, label));
+    }
+    let grouped = local.len() + external.len() > 1;
+    let mut local: Vec<_> = local.into_iter().collect();
+    local.sort_by_cached_key(|(tag, _)| tag.map(str::to_lowercase));
+    let mut entries = vec![(None, FormSelectOption::from((none, None)))];
+    for (tag, definitions) in local {
+        let mut heading = grouped.then(|| tag.unwrap_or_else(|| locale::tr(ui, "Untagged")));
+        for (uid, name) in definitions {
+            entries.push((Some(uid), FormSelectOption::from((name, heading.take()))));
+        }
+    }
+    for (source, definitions) in &external {
+        let mut heading = grouped.then_some(*source);
+        for (uid, label) in definitions {
+            entries.push((
+                *uid,
+                FormSelectOption {
+                    label,
+                    heading: heading.take(),
+                    enabled: false,
+                },
+            ));
+        }
+    }
+    let index = entries.iter().position(|(uid, _)| *uid == current);
+    let options: Vec<_> = entries.iter().map(|(_, row)| *row).collect();
+    let width = ui.available_width().min(465.);
+    ui.scope(|ui| {
+        ui.set_width(width);
+        source_controls::form_select(
+            ui,
+            "tileset-tag-source-enum",
+            29.,
+            &options,
+            index,
+            selected,
+            source_controls::FormSelectAppearance::Normal,
+        )
+    })
+    .inner
+    .map(|i| entries[i].0)
+    .filter(|&uid| uid != current)
 }
 
 pub(super) fn source_panel_width(panel: Panel) -> f32 {
@@ -883,7 +888,7 @@ impl EditorApp {
     fn layer_properties(&mut self, ui: &mut egui::Ui) {
         if !self.source_panel_active(ui) {
             ui.horizontal(|ui| {
-                ui.text_edit_singleline(&mut self.new_name);
+                ui.add(source_controls::form_text_box(&mut self.new_name));
                 source_controls::form_combo("new-layer-kind")
                     .selected_text(locale::tr(ui, &self.new_kind))
                     .show_ui(ui, |ui| {
@@ -1043,7 +1048,7 @@ impl EditorApp {
     fn entity_def_properties(&mut self, ui: &mut egui::Ui) {
         if !self.source_panel_active(ui) {
             ui.horizontal(|ui| {
-                ui.text_edit_singleline(&mut self.new_name);
+                ui.add(source_controls::form_text_box(&mut self.new_name));
                 if source_controls::button(ui, "Add entity").clicked() {
                     let name = if self.new_name.is_empty() {
                         format!(
@@ -1302,8 +1307,11 @@ impl EditorApp {
                                 if source_controls::context_menu_item(ui, "Edit field definition")
                                     .clicked()
                                 {
-                                    self.field_uid = Some(uid);
-                                    self.field_owner = owner["defUid"].as_i64();
+                                    self.select_field_definition(
+                                        ui.ctx(),
+                                        owner["defUid"].as_i64(),
+                                        uid,
+                                    );
                                     if let Some(owner) = self.field_owner {
                                         self.definition_uid = Some(owner);
                                         self.show_panel(Some(Panel::Entities));
@@ -1507,7 +1515,7 @@ impl EditorApp {
         let fields = fields.as_array().cloned().unwrap_or_default();
         if !self.source_panel_active(ui) {
             ui.horizontal(|ui| {
-                ui.text_edit_singleline(&mut self.new_name);
+                ui.add(source_controls::form_text_box(&mut self.new_name));
                 if source_controls::button(ui, "Add field").clicked() {
                     let name = if self.new_name.is_empty() {
                         format!("Field_{}", fields.len())
@@ -1517,7 +1525,7 @@ impl EditorApp {
                     if let Some(uid) = self.edit("Field definition created", |p| {
                         p.add_field_definition(owner, &name, "Int", false)
                     }) {
-                        self.field_uid = Some(uid);
+                        self.select_field_definition(ui.ctx(), owner, uid);
                         self.new_name.clear();
                     }
                 }
@@ -1534,7 +1542,7 @@ impl EditorApp {
                         )
                         .clicked()
                     {
-                        self.field_uid = Some(uid);
+                        self.select_field_definition(ui.ctx(), owner, uid);
                     }
                 }
             });
@@ -1760,7 +1768,7 @@ impl EditorApp {
     fn enum_properties(&mut self, ui: &mut egui::Ui) {
         if !self.source_panel_active(ui) {
             ui.horizontal(|ui| {
-                ui.text_edit_singleline(&mut self.new_name);
+                ui.add(source_controls::form_text_box(&mut self.new_name));
                 if source_controls::button(ui, "Add enum").clicked() {
                     let base = if self.new_name.is_empty() {
                         "NewEnum"
@@ -3129,7 +3137,7 @@ fn enum_property_row<R>(
     key: &str,
     content: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
-    source_controls::form_row_wrapped(ui, label, key, 110., content)
+    source_controls::form_row(ui, label, key, 110., content)
 }
 
 fn enum_values_heading(ui: &mut egui::Ui) {
@@ -4037,7 +4045,7 @@ mod tests {
             uid: Some(13),
         };
         app.clipboard_copy(&ctx, &target, true);
-        app.clipboard_duplicate(&target);
+        app.clipboard_duplicate(&ctx, &target);
         assert_eq!(app.project.as_ref().unwrap().json, original);
     }
     #[test]
@@ -4150,8 +4158,7 @@ mod tests {
             }
         }
         let mut project = Project::new();
-        project.json["defs"]["enums"] =
-            json!([{"uid": 11, "identifier":"Terrain", "tags":["Ground"], "values":[]}]);
+        project.json["defs"]["enums"] = json!([{"uid": 11, "identifier":"Terrain", "tags":["Surface", "Ground", "Surface"], "values":[]}]);
         project.json["defs"]["externalEnums"] = json!([{"uid": 12, "identifier":"External", "externalRelPath":"data.cdb", "tags":[], "values":[]}]);
         let ctx = egui::Context::default();
         theme::configure(&ctx);
@@ -4195,12 +4202,19 @@ mod tests {
             draw(vec![])
         };
         let out = click(center(&out, "-- None --"));
-        center(&out, "Ground");
-        center(&out, "data.cdb");
+        assert!(center(&out, "Ground").y < center(&out, "Surface").y);
+        assert!(center(&out, "Surface").y < center(&out, "data.cdb").y);
+        assert_eq!(
+            out.shapes
+                .iter()
+                .filter(|s| find(&s.shape, "Terrain").is_some())
+                .count(),
+            2
+        );
         let external = center(&out, "External (unsupported external enum)");
         let out = click(external);
         assert_eq!(selected.get(), None);
-        let out = click(center(&out, "-- None --"));
+        assert!(egui::Popup::is_any_open(&ctx));
         let local = center(&out, "Terrain");
         click(local);
         assert_eq!(selected.get(), Some(Some(11)));
@@ -4357,6 +4371,21 @@ mod tests {
             .update_entity_definition(uid, &json!({"doc":"Example documentation"}))
             .unwrap();
         let output = panel_frame(project, Panel::Entities);
+        let (caption, clip) = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Documentation" => {
+                    Some((t, shape.clip_rect))
+                }
+                _ => None,
+            })
+            .unwrap();
+        let bounds = caption.galley.rect.translate(caption.pos.to_vec2());
+        assert!(
+            clip.expand(0.1).contains_rect(bounds),
+            "Documentation is clipped: {bounds:?} in {clip:?}"
+        );
         let doc = panel_text(&output, "Example documentation");
         let width = panel_text(&output, "37");
         assert!(

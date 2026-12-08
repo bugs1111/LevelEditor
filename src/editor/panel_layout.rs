@@ -222,7 +222,7 @@ pub(in crate::app) fn source_definition_menu(
     ui: &mut egui::Ui,
     size: Option<Vec2>,
     row: &egui::Response,
-    mut body: impl FnMut(&mut egui::Ui),
+    body: impl FnMut(&mut egui::Ui),
 ) {
     ui.scope(|ui| {
         ui.spacing_mut().button_padding = egui::vec2(5., 6.);
@@ -242,27 +242,52 @@ pub(in crate::app) fn source_definition_menu(
             button = button.min_size(size);
         }
         let response = ui.add(button);
-        let menu = egui::Popup::menu(&response)
-            .align(egui::RectAlign::BOTTOM_START)
-            .frame(source_controls::context_menu_frame(ui.style()))
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(&mut body);
-        let context = egui::Popup::context_menu(row)
-            .frame(source_controls::context_menu_frame(ui.style()))
+        row_actions_menu(ui, response, Some(row), egui::RectAlign::BOTTOM_START, body);
+    });
+}
+
+/// Returns true when the button is activated or the row is right-clicked.
+fn row_actions_menu(
+    ui: &mut egui::Ui,
+    button: egui::Response,
+    row: Option<&egui::Response>,
+    align: egui::RectAlign,
+    mut body: impl FnMut(&mut egui::Ui),
+) -> bool {
+    let activated = button.clicked() || row.is_some_and(egui::Response::secondary_clicked);
+    let frame = source_controls::context_menu_frame(ui.style());
+    let menu = egui::Popup::menu(&button)
+        .align(align)
+        .frame(frame)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(&mut body);
+    let context_open = row.is_some_and(|row| {
+        egui::Popup::context_menu(row)
+            .frame(frame)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .gap(10.)
-            .show(body);
-        let open = menu.is_some() || context.is_some();
-        let icon = if open {
-            egui::include_image!("../../assets/icons/contextMenuOpen.svg")
-        } else {
-            egui::include_image!("../../assets/icons/contextMenu.svg")
-        };
-        egui::Image::new(icon).tint(theme::TEXT).paint_at(
-            ui,
-            Rect::from_center_size(response.rect.center(), Vec2::splat(13.)),
-        );
+            .show(body)
+            .is_some()
     });
+    let open = menu.is_some() || context_open;
+    let icon = if open {
+        egui::include_image!("../../assets/icons/contextMenuOpen.svg")
+    } else {
+        egui::include_image!("../../assets/icons/contextMenu.svg")
+    };
+    egui::Image::new(icon).tint(theme::TEXT).paint_at(
+        ui,
+        Rect::from_center_size(button.rect.center(), Vec2::splat(13.)),
+    );
+    let label = locale::tr(ui, "More actions");
+    button.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, button.enabled(), label)
+    });
+    if !open {
+        use crate::app::chrome::ActionTooltip as _;
+        button.action_tooltip(label);
+    }
+    activated
 }
 fn tint(color: Color32, toward: Color32, ratio: f32) -> Color32 {
     Color32::from_rgb(
@@ -271,35 +296,8 @@ fn tint(color: Color32, toward: Color32, ratio: f32) -> Color32 {
         (color.b() as f32 * (1. - ratio) + toward.b() as f32 * ratio) as u8,
     )
 }
-fn row(ui: &mut egui::Ui, label: &str, body: impl FnOnce(&mut egui::Ui)) {
-    row_width(ui, label, source_controls::PROPERTY_LABEL_WIDTH, body);
-}
 fn row_width(ui: &mut egui::Ui, label: &str, label_width: f32, body: impl FnOnce(&mut egui::Ui)) {
-    source_controls::form_row_wrapped(ui, label, label, label_width, body);
-}
-fn row_width_with_label(
-    ui: &mut egui::Ui,
-    label_width: f32,
-    label: impl FnOnce(&mut egui::Ui),
-    body: impl FnOnce(&mut egui::Ui),
-) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.;
-        ui.allocate_ui_with_layout(
-            egui::vec2(label_width, 30.),
-            egui::Layout::right_to_left(egui::Align::Center),
-            label,
-        );
-        ui.add_space(source_controls::FORM_COLUMN_GAP);
-        ui.allocate_ui_with_layout(
-            egui::vec2((ui.available_width() - 2.).max(40.), 30.),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.spacing_mut().item_spacing.x = 6.;
-                body(ui);
-            },
-        );
-    });
+    source_controls::form_row(ui, label, label, label_width, body);
 }
 fn source_checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str) -> egui::Response {
     source_controls::checkbox(ui, value, label)
@@ -336,12 +334,7 @@ pub(super) fn section(
                     theme::LIGHT
                 },
             );
-            let icon = if open {
-                egui::include_image!("../../assets/icons/expanded.svg")
-            } else {
-                egui::include_image!("../../assets/icons/collapsed.svg")
-            };
-            egui::Image::new(icon).paint_at(
+            source_controls::disclosure_icon(open).paint_at(
                 ui,
                 Rect::from_center_size(rect.left_center() + egui::vec2(12., 0.), Vec2::splat(24.)),
             );

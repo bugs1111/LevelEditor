@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::panels::source_controls;
+use crate::app::panels::source_controls::{self, PICKER_TEXT_ROW_HEIGHT};
 use std::ops::Range;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -13,6 +13,7 @@ enum Choice {
 struct Picker {
     id: egui::Id,
     frame: u64,
+    keyboard_opened: bool,
     query: String,
     focus: Option<Choice>,
     columns: usize,
@@ -191,44 +192,9 @@ pub(in crate::app) fn show_text<'a>(
     let width = ui.available_width();
     let (rect, button) = ui.allocate_exact_size(egui::vec2(width, 30.), Sense::click());
     let button = button.on_hover_cursor(egui::CursorIcon::PointingHand);
-    button.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
-    });
-    let color = if button.hovered() {
-        theme::ACCENT
-    } else {
-        theme::TEXT
-    };
-    let border = if button.hovered() {
-        theme::ACCENT
-    } else {
-        theme::LIGHT
-    };
-    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    painter.rect(
-        rect,
-        3.,
-        theme::DARK,
-        Stroke::new(1_f32, border),
-        egui::StrokeKind::Inside,
-    );
-    painter.text(
-        rect.left_center() + egui::vec2(5., 0.),
-        egui::Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(12.667),
-        color,
-    );
-    let arrow = Rect::from_min_size(
-        egui::pos2(rect.right() - 17.5, rect.top() + 1.),
-        egui::vec2(16.5, 28.),
-    );
-    painter.rect_filled(arrow, 0., theme::DARK.gamma_multiply(0.67));
-    egui::Image::new(egui::include_image!("../../assets/icons/expanded.svg")).paint_at(
-        ui,
-        Rect::from_center_size(arrow.center(), Vec2::splat(16.5)),
-    );
-    let picker = begin(&button)?;
+    let picker = begin(&button);
+    source_controls::paint_select_button(ui, rect, &button, picker.is_some(), label, None);
+    let picker = picker?;
     let picked = show_popup(
         ui,
         &button,
@@ -277,9 +243,20 @@ fn begin(button: &egui::Response) -> Option<Picker> {
         picker.frame = frame;
         Some(picker)
     } else {
+        // egui registers the trigger behind the closing modal for one more pass.
+        if button.enabled()
+            && button.lost_focus()
+            && ctx.memory(|m| {
+                m.focused().is_none()
+                    && m.top_modal_layer() == Some(egui::LayerId::new(egui::Order::Foreground, id))
+            })
+        {
+            button.request_focus();
+        }
         button.clicked().then(|| Picker {
             id,
             frame,
+            keyboard_opened: !button.clicked_by(egui::PointerButton::Primary),
             query: String::new(),
             focus: None,
             columns: 1,
@@ -311,14 +288,14 @@ fn show_popup(
         }
     }
     let screen = ctx.content_rect().shrink(8.);
-    let query = picker.query.trim().to_lowercase();
+    let previous_query = picker.query.trim().to_lowercase();
     let mut width = button.rect.width() - 4.;
     if !has_icons {
         for label in options
             .labels
             .iter()
             .copied()
-            .filter(|label| matches_query(label, &query))
+            .filter(|label| matches_query(label, &previous_query))
         {
             let text_width = ui.fonts_mut(|fonts| {
                 fonts
@@ -344,11 +321,11 @@ fn show_popup(
         } else if has_icons {
             42.
         } else {
-            27.
+            PICKER_TEXT_ROW_HEIGHT
         };
         row_count * row_height
             + if options.null_label.is_some() {
-                27.
+                PICKER_TEXT_ROW_HEIGHT
             } else {
                 0.
             }
@@ -396,16 +373,16 @@ fn show_popup(
             let layout_open = egui::Popup::is_id_open(ctx, layout_popup);
             let keyboard =
                 !layout_open && ui.memory(|memory| memory.top_modal_layer() == Some(ui.layer_id()));
-            let movement = if keyboard {
-                move_key(ui, picker.columns)
+            let keys = if keyboard {
+                source_controls::select_navigation(ui, true, |key| {
+                    matches!(key, Key::Escape | Key::PageUp | Key::PageDown)
+                        || (picker.columns > 1
+                            && picker.focus.is_some()
+                            && matches!(key, Key::ArrowLeft | Key::ArrowRight))
+                })
             } else {
-                None
+                Vec::new()
             };
-            let enter = keyboard
-                && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Enter));
-            // Leave Escape for the modal even while the search input has focus.
-            let escape = keyboard
-                && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Escape));
             ui.horizontal(|ui| {
                 let input = ui
                     .scope(|ui| {
@@ -421,42 +398,43 @@ fn show_popup(
                         }
                         let width = (width - if has_icons { 33. } else { 0. }).max(1.);
                         ui.add(
-                            egui::TextEdit::singleline(&mut picker.query)
+                            source_controls::form_text_box(&mut picker.query)
                                 .id(search_id)
                                 .return_key(None)
                                 .hint_text(
                                     egui::RichText::new(locale::tr(ui, "Search"))
                                         .color(Color32::from_gray(117)),
                                 )
-                                .font(theme::TextRole::FormValue.font())
                                 .text_color(Color32::WHITE)
                                 .background_color(theme::DARK)
-                                .margin(egui::vec2(8., 8.))
                                 .min_size(egui::vec2(width, 33.))
                                 .desired_width(width),
                         )
                     })
                     .inner;
                 recenter |= input.changed();
-                if keyboard && !escape && !enter && !input.has_focus() {
+                if keyboard
+                    && !input.has_focus()
+                    && !keys
+                        .iter()
+                        .any(|key| matches!(key, Key::Escape | Key::Enter))
+                {
                     input.request_focus();
                 }
                 if let Some((key, project_iid)) = options.grid.as_ref() {
-                    let icon = if picker.columns == 1 {
-                        egui::include_image!("../../assets/icons/listView.svg")
-                    } else {
-                        egui::include_image!("../../assets/icons/gridView.svg")
-                    };
                     let button = ui.add_sized(
                         [32., 28.],
                         egui::Button::image(
-                            egui::Image::new(icon).fit_to_exact_size(Vec2::splat(16.)),
+                            source_controls::columns_icon(picker.columns)
+                                .fit_to_exact_size(Vec2::splat(16.)),
                         )
                         .frame(false),
                     );
-                    if let Some(columns) =
-                        source_controls::select_picker_columns_menu(&button, layout_popup)
-                    {
+                    if let Some(columns) = source_controls::select_picker_columns_menu(
+                        &button,
+                        picker.columns,
+                        layout_popup,
+                    ) {
                         picker.columns = columns;
                         recenter = true;
                         input.request_focus();
@@ -475,6 +453,9 @@ fn show_popup(
             });
 
             let query = picker.query.trim().to_lowercase();
+            if !previous_query.is_empty() && query.is_empty() {
+                picker.focus = options.selected;
+            }
             let mut choices = Vec::with_capacity(options.labels.len() + 2);
             if options
                 .null_label
@@ -499,30 +480,40 @@ fn show_popup(
             );
             let columns = if has_icons { picker.columns } else { 1 };
             let rows = rows(&choices, columns, has_icons);
-            let height = rows.last().map_or(0., Row::bottom);
+            let height = rows.last().map_or(PICKER_TEXT_ROW_HEIGHT, Row::bottom);
             if picker.list_height != Some(height) {
                 picker.list_height = Some(height);
                 ctx.request_repaint();
             }
-            let focus = picker
+            let mut index = picker
                 .focus
-                .and_then(|focus| choices.iter().position(|choice| *choice == focus));
-            if !choices.is_empty() {
-                let mut index = focus.unwrap_or(0);
-                if let Some((delta, same_row)) = movement {
-                    let next = index.saturating_add_signed(delta).min(choices.len() - 1);
-                    if !same_row || row_at(&rows, index) == row_at(&rows, next) {
-                        index = next;
+                .and_then(|focus| choices.iter().position(|choice| *choice == focus))
+                .unwrap_or(0);
+            let mut picked = None;
+            let mut escape = false;
+            for key in keys {
+                match key {
+                    Key::Enter => {
+                        picked = choices.get(index).copied();
+                        break;
                     }
-                    recenter = true;
+                    Key::Escape => {
+                        escape = true;
+                        break;
+                    }
+                    _ if !rows.is_empty() => {
+                        index = move_choice(&rows, index, key);
+                        recenter = true;
+                    }
+                    _ => {}
                 }
-                picker.focus = Some(choices[index]);
-            } else {
-                picker.focus = None;
             }
+            let keyboard_closed = escape || picked.is_some();
+            picker.focus = choices.get(index).copied();
 
-            let mut picked = if enter { picker.focus } else { None };
-            if height > 0. {
+            if rows.is_empty() {
+                source_controls::no_search_matches(ui, width);
+            } else {
                 let viewport_height = height.min(max_list_height);
                 ui.spacing_mut().item_spacing.y = 0.;
                 ui.spacing_mut().scroll = egui::style::ScrollStyle {
@@ -534,23 +525,32 @@ fn show_popup(
                 let mut scroll = egui::ScrollArea::vertical()
                     .id_salt("options")
                     .max_height(viewport_height)
+                    .min_scrolled_height(viewport_height)
                     .auto_shrink([false, true]);
-                if recenter
-                    && let Some(index) = choices
-                        .iter()
-                        .position(|choice| Some(*choice) == picker.focus)
-                {
+                if recenter {
                     let row = &rows[row_at(&rows, index)];
                     scroll = scroll.vertical_scroll_offset(
                         (row.top - viewport_height * 0.5).clamp(0., height - viewport_height),
                     );
                 }
-                let pointer_moved = ui.input(|input| input.pointer.is_moving());
+                let pointer_moved =
+                    !recenter && ui.input(|input| input.pointer.delta() != Vec2::ZERO);
                 scroll.show_viewport(ui, |ui, viewport| {
                     let first = rows.partition_point(|row| row.bottom() < viewport.min.y);
                     let end = rows.partition_point(|row| row.top <= viewport.max.y);
+                    let visible_rows = &rows[first..end];
+                    if pointer_moved
+                        && let Some(hovered) = ctx.interaction_snapshot(|input| {
+                            visible_rows
+                                .iter()
+                                .flat_map(|row| row.choices.clone())
+                                .find(|index| input.hovered.contains(&id.with(index)))
+                        })
+                    {
+                        picker.focus = Some(choices[hovered]);
+                    }
                     ui.add_space(rows.get(first).map_or(height, |row| row.top));
-                    for row in &rows[first..end] {
+                    for row in visible_rows {
                         let (rect, _) = ui.allocate_exact_size(
                             egui::vec2(ui.available_width(), row.height),
                             Sense::hover(),
@@ -571,9 +571,6 @@ fn show_popup(
                             let response = ui
                                 .interact(rect, id.with(index), Sense::click())
                                 .on_hover_cursor(egui::CursorIcon::PointingHand);
-                            if pointer_moved && response.hovered() {
-                                picker.focus = Some(choice);
-                            }
                             if response.clicked() {
                                 picked = Some(choice);
                             }
@@ -588,7 +585,7 @@ fn show_popup(
                             });
                             paint_choice(
                                 ui,
-                                rect,
+                                &response,
                                 label,
                                 icon,
                                 tint,
@@ -603,12 +600,17 @@ fn show_popup(
                     ui.add_space(height - rows.get(end).map_or(height, |row| row.top));
                 });
             }
-            (picked, escape)
+            (picked, keyboard_closed)
         });
 
-    let (picked, escape) = response.inner;
-    if picked.is_some() || escape || response.should_close() {
-        ctx.memory_mut(|memory| memory.surrender_focus(search_id));
+    let (picked, keyboard_closed) = response.inner;
+    if keyboard_closed || picked.is_some() || response.should_close() {
+        if picker.keyboard_opened && keyboard_closed {
+            button.request_focus();
+            ctx.request_discard("Return enum picker focus to the form");
+        } else {
+            ctx.memory_mut(|memory| memory.surrender_focus(search_id));
+        }
         ctx.data_mut(|data| data.remove::<Picker>(picker_id()));
         ctx.request_repaint();
     } else {
@@ -625,23 +627,20 @@ fn matches_query(label: &str, query: &str) -> bool {
     query.chars().all(|needle| haystack.any(|ch| ch == needle))
 }
 
-fn move_key(ui: &egui::Ui, columns: usize) -> Option<(isize, bool)> {
-    let columns = columns as isize;
-    ui.input_mut(|input| {
-        [
-            (Key::ArrowUp, -columns, false),
-            (Key::ArrowDown, columns, false),
-            (Key::PageUp, -3 * columns, false),
-            (Key::PageDown, 3 * columns, false),
-            (Key::ArrowLeft, -1, true),
-            (Key::ArrowRight, 1, true),
-        ]
-        .into_iter()
-        .find_map(|(key, delta, same_row)| {
-            ((!same_row || columns > 1) && input.consume_key(egui::Modifiers::NONE, key))
-                .then_some((delta, same_row))
-        })
-    })
+fn move_choice(rows: &[Row], index: usize, key: Key) -> usize {
+    let row = row_at(rows, index);
+    let cells = &rows[row].choices;
+    let target = match key {
+        Key::ArrowLeft => return index.saturating_sub(1).max(cells.start),
+        Key::ArrowRight => return (index + 1).min(cells.end - 1),
+        Key::ArrowUp => row.saturating_sub(1),
+        Key::ArrowDown => (row + 1).min(rows.len() - 1),
+        Key::PageUp => row.saturating_sub(3),
+        Key::PageDown => (row + 3).min(rows.len() - 1),
+        _ => return index,
+    };
+    let destination = &rows[target].choices;
+    (destination.start + (index - cells.start)).min(destination.end - 1)
 }
 
 struct Row {
@@ -675,11 +674,11 @@ fn rows(choices: &[Choice], columns: usize, has_icons: bool) -> Vec<Row> {
             None => end,
         };
         let height = match &choices[start..end] {
-            [Choice::Null] => 27.,
+            [Choice::Null] => PICKER_TEXT_ROW_HEIGHT,
             [Choice::Default] if columns > 1 => 34.,
             _ if columns > 1 => 72.,
             _ if has_icons => 42.,
-            _ => 27.,
+            _ => PICKER_TEXT_ROW_HEIGHT,
         };
         rows.push(Row {
             choices: start..end,
@@ -695,7 +694,7 @@ fn rows(choices: &[Choice], columns: usize, has_icons: bool) -> Vec<Row> {
 #[allow(clippy::too_many_arguments)]
 fn paint_choice(
     ui: &egui::Ui,
-    rect: Rect,
+    response: &egui::Response,
     label: &str,
     icon: Option<egui::Image<'static>>,
     tint: Option<Color32>,
@@ -705,6 +704,7 @@ fn paint_choice(
     focused: bool,
     selected: bool,
 ) {
+    let rect = response.rect;
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     painter.rect_filled(rect, 0., theme::LIGHT);
     if choice == Choice::Null {
@@ -773,17 +773,16 @@ fn paint_choice(
     if is_default {
         label = label.italics();
     }
-    let label = egui::WidgetText::from(label).into_galley(
-        ui,
-        Some(egui::TextWrapMode::Extend),
-        f32::INFINITY,
-        egui::TextStyle::Body,
-    );
     let leading = if has_picture {
         image_size + if is_default { 4. } else { 8. }
     } else {
         0.
     };
+    let width = rect.width() - 10. - if vertical { 0. } else { leading };
+    let label = source_controls::truncated_galley(ui, width, label);
+    if label.elided {
+        response.clone().detail_tooltip(label.text());
+    }
     let row_left = if is_default {
         rect.center().x - (leading + label.size().x) / 2.
     } else {
@@ -815,4 +814,178 @@ fn stripes(ui: &egui::Ui, rect: Rect) {
         .texture_options(egui::TextureOptions::NEAREST_REPEAT)
         .uv(Rect::from_min_size(egui::Pos2::ZERO, rect.size() / 8.))
         .paint_at(ui, rect);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LONG_NAME: &str = "Waterfall_Upper_Terrace_At_The_Edge_Of_The_Lake";
+
+    fn open_grid() -> impl FnMut(Vec<egui::Event>) -> (egui::FullOutput, Option<Choice>) {
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        ctx.style_mut(|s| s.interaction.tooltip_delay = 0.);
+        ctx.data_mut(|data| {
+            data.insert_temp(picker_id().with("layouts"), json!([{"id":"grid","val":3}]))
+        });
+        let mut time = 0.;
+        let mut draw = move |events| {
+            time += 0.25;
+            let mut picked = None;
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(420., 420.),
+                    )),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let button = ui.add_sized([210., 30.], egui::Button::new("Terrain"));
+                        if let Some(picker) = begin(&button) {
+                            picked = show_popup(
+                                ui,
+                                &button,
+                                picker,
+                                Options {
+                                    labels: &["River", LONG_NAME, "Lake", "Cliff"],
+                                    null_label: Some("None"),
+                                    default_label: Some("River (default)"),
+                                    selected: Some(Choice::Value(0)),
+                                    grid: Some(("grid".into(), None)),
+                                },
+                                |_| (None, None),
+                            );
+                        }
+                    });
+                },
+            );
+            (output, picked)
+        };
+        let button = egui::pos2(40., 20.);
+        draw(vec![]);
+        for pressed in [true, false] {
+            draw(vec![
+                egui::Event::PointerMoved(button),
+                egui::Event::PointerButton {
+                    pos: button,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                },
+            ]);
+        }
+        draw
+    }
+
+    fn press(key: Key, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn enum_grid_reveals_long_names_and_navigates_to_the_adjacent_default_row() {
+        let mut draw = open_grid();
+        let long = LONG_NAME;
+        let (menu, _) = draw(vec![]);
+        let cell = menu
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == long => Some(s.clip_rect.center()),
+                _ => None,
+            })
+            .expect("second grid cell");
+        let (moved, _) = draw(vec![egui::Event::PointerMoved(cell)]);
+        let focused = moved
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t)
+                    if ["River", long, "Lake", "Cliff"].contains(&t.galley.text())
+                        && t.galley.job.sections[0].format.color == Color32::BLACK =>
+                {
+                    Some(t.galley.text())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            focused,
+            [long],
+            "only the hovered value has the focus color"
+        );
+        draw(vec![]);
+        let (hover, _) = draw(vec![]);
+        let labels: Vec<_> = hover
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == long => Some(t.galley.elided),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(labels, [true, false], "short caption and full hover text");
+        let keys = [Key::ArrowUp, Key::Enter].map(|key| press(key, egui::Modifiers::NONE));
+        assert!(matches!(draw(keys.to_vec()).1, Some(Choice::Default)));
+    }
+
+    #[test]
+    fn enum_grid_search_edits_text_with_modified_arrows() {
+        for (modifiers, query, replacement) in [
+            (egui::Modifiers::SHIFT, "Cli", "iff"),
+            (
+                egui::Modifiers::ALT | egui::Modifiers::SHIFT,
+                "Lake",
+                "Cliff",
+            ),
+        ] {
+            let mut draw = open_grid();
+            draw(vec![]);
+            draw(vec![egui::Event::Text(query.into())]);
+            draw(vec![press(Key::ArrowLeft, modifiers)]);
+            draw(vec![egui::Event::Text(replacement.into())]);
+            assert!(matches!(
+                draw(vec![press(Key::Enter, egui::Modifiers::NONE)]).1,
+                Some(Choice::Value(3))
+            ));
+        }
+    }
+
+    #[test]
+    fn unmodified_arrows_navigate_matching_enum_cells() {
+        let mut draw = open_grid();
+        draw(vec![]);
+        draw(vec![egui::Event::Text("i".into())]);
+        draw(vec![press(Key::ArrowRight, egui::Modifiers::NONE)]);
+        assert!(matches!(
+            draw(vec![press(Key::Enter, egui::Modifiers::NONE)]).1,
+            Some(Choice::Value(3))
+        ));
+    }
+
+    #[test]
+    fn enum_grid_search_can_correct_a_typo_when_no_cells_match() {
+        let mut draw = open_grid();
+        draw(vec![]);
+        draw(vec![egui::Event::Text("Clxiff".into())]);
+        draw(vec![press(Key::Home, egui::Modifiers::NONE)]);
+        for _ in 0..2 {
+            draw(vec![press(Key::ArrowRight, egui::Modifiers::NONE)]);
+        }
+        draw(vec![press(Key::Delete, egui::Modifiers::NONE)]);
+        assert!(matches!(
+            draw(vec![press(Key::Enter, egui::Modifiers::NONE)]).1,
+            Some(Choice::Value(3))
+        ));
+    }
 }

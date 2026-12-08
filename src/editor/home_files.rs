@@ -280,16 +280,7 @@ impl EditorApp {
                     "Delete all crash recovery files project {name}?",
                     &[("name", &name)],
                 );
-                project_dialogs::confirmation_prompt(ui, &message);
-                ui.horizontal(|ui| {
-                    let size = egui::vec2((ui.available_width() - 2.) * 0.5, 35.);
-                    let confirm =
-                        project_dialogs::button(ui, "CONFIRM", size, false, 13.333).clicked();
-                    let cancel =
-                        project_dialogs::button(ui, "CANCEL", size, true, 13.333).clicked();
-                    (confirm, cancel)
-                })
-                .inner
+                project_dialogs::confirm_cancel_prompt(ui, &message)
             });
         let (confirm, cancel) = modal.inner;
         let cancel = cancel || modal.should_close();

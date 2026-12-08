@@ -171,10 +171,10 @@ scripts/cargo run --release --example native_smoke -- examples/topdown/Typical_T
 
 | 用途 | 公共入口与用法 |
 | --- | --- |
-| 标题、正文和标签 | 普通正文沿用 egui 的 `Body`。绘制对话框标题、分区标题、强调正文和属性标签时，使用 [主题中的 TextRole](src/theme.rs)。属性行使用 [form_row / property_label](src/editor/source_controls.rs)，测量、换行和绘制共用同一字号。 |
+| 标题、正文和标签 | 普通正文沿用 egui 的 `Body`。标题、强调正文和属性标签使用 [TextRole](src/theme.rs)。属性面板用 [form_row](src/editor/source_controls.rs) 排列标签、帮助和控件。传入帮助键即可显示相应提示；传入 `None` 显示普通标签。单行和多行标签均垂直居中。需要对齐复合控件首行时使用 `form_grid_row`。 |
 | 对话框和按钮 | 使用 [show_dialog 和 action](src/editor/project_dialogs.rs) 提供标题栏、主次操作和按钮状态。普通页面使用 [source_controls 的按钮](src/editor/source_controls.rs)。 |
-| 编辑框和复选框 | 单行和多行字段使用 [ui_fields 的缓冲输入控件](src/editor/ui_fields.rs)。工具文案使用 [checkbox](src/editor/source_controls.rs)，用户定义的枚举值等项目内容使用同文件的 `literal_checkbox` 保留原文。 |
-| 表单下拉框 | 使用 [form_select](src/editor/source_controls.rs) 统一选项字重、分组、键盘导航和长文本的菜单宽度。 |
+| 编辑框和复选框 | 编辑项目字段使用 [ui_fields 的缓冲输入控件](src/editor/ui_fields.rs)。搜索等需要即时响应的输入使用 [form_text_box 或 form_text_area](src/editor/source_controls.rs)，复用字体和内边距。复选框使用 `checkbox`。显示用户定义的名称时使用 `literal_checkbox` 或 `literal_button` 保留原文。 |
+| 表单下拉框 | 固定选项使用 [form_choice](src/editor/source_controls.rs)，分别提供保存键和显示名称。分组或带特殊状态的菜单使用同文件的 `form_select`。两者共用键盘导航，收起时悬停可查看被截断的完整名称。 |
 | 悬停提示 | 操作与快捷键使用 [chrome 的 source_tooltip / ActionTooltip](src/editor/chrome.rs)，字段帮助使用 [help_tooltip](src/editor/source_controls.rs)。项目名、路径等原文使用 `detail_tooltip`。 |
 | 短时通知（Toast） | 保存结果、操作警告等使用 [report_canvas_notice](src/editor/notifications.rs)，图层或视图切换的简短反馈使用同文件的快速通知入口。通知模块负责位置、消失时间和动画。 |
 

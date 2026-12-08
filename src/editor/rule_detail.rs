@@ -221,6 +221,31 @@ fn group(def: &Value, id: i64) -> Option<&Value> {
 fn rule(group: &Value, id: i64) -> Option<&Value> {
     group["rules"].as_array()?.iter().find(|r| r["uid"] == id)
 }
+pub(super) fn out_of_bounds_choices(
+    ui: &egui::Ui,
+    values: &[Value],
+) -> impl Iterator<Item = (Option<i64>, String)> {
+    [
+        (
+            None,
+            locale::tr(
+                ui,
+                "This rule should not apply when reading cells outside of layer bounds (default)",
+            )
+            .to_owned(),
+        ),
+        (Some(0), locale::tr(ui, "Empty cells").to_owned()),
+    ]
+    .into_iter()
+    .chain(values.iter().filter_map(|entry| {
+        let id = entry["value"].as_i64()?;
+        let label = entry["identifier"]
+            .as_str()
+            .map_or_else(|| id.to_string(), |name| format!("{id} - {name}"));
+        Some((Some(id), label))
+    }))
+}
+
 fn rule_options_id() -> egui::Id {
     egui::Id::new("rule-options")
 }
@@ -489,7 +514,6 @@ impl EditorApp {
         }) else {
             return false;
         };
-        self.last_rule_list_row = Some(uid);
         self.begin_rule_edit(layer, group_id, uid);
         true
     }
@@ -551,9 +575,7 @@ impl EditorApp {
                 p.remove_auto_rule(layer, group_id, uid)
             });
             self.rule_uid = None;
-            if self.last_rule_list_row == Some(uid) {
-                self.last_rule_list_row = None;
-            }
+            self.rule_group_uid = None;
         } else if *current != draft.data {
             let mut patch = draft.data;
             if let Some(patch) = patch.as_object_mut() {
@@ -650,6 +672,13 @@ impl EditorApp {
         can_pick: bool,
     ) -> rule_guidance::GuideRows {
         let guided = draft.help;
+        let appearance = |help| {
+            if guided {
+                source_controls::FormSelectAppearance::Guided(help)
+            } else {
+                source_controls::FormSelectAppearance::Normal
+            }
+        };
         let width = ui.available_width();
         let pattern_cell = ((width - 38.) * 0.52 / 9.).clamp(16., 36.);
         let grid_width = pattern_cell * EDITOR_SIZE as f32 + 30.;
@@ -664,30 +693,20 @@ impl EditorApp {
                     let mut stamp = draft.data["tileMode"] == "Stamp";
                     ui.set_min_height(if stamp { 60. } else { 56. });
                     let before = stamp;
+                    let mode_width = 160.;
                     ui.allocate_ui_with_layout(
-                        egui::vec2(117., 30.),
+                        egui::vec2(mode_width, 30.),
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
-                            ui.spacing_mut().button_padding.x = 5.;
-                            ui.spacing_mut().icon_width = 9.;
-                            ui.spacing_mut().icon_spacing = 4.;
-                            let mode = source_controls::form_combo("rule-output-mode")
-                                .width(117.)
-                                .truncate()
-                                .selected_text(
-                                    RichText::new(locale::tr(ui, if stamp {
-                                        "Rectangles of tiles"
-                                    } else {
-                                        "Individual tiles"
-                                    }))
-                                    .size(13.),
-                                )
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut stamp, false, locale::tr(ui, "Individual tiles"));
-                                    ui.selectable_value(&mut stamp, true, locale::tr(ui, "Rectangles of tiles"));
-                                });
-                            if guided {
-                                mode.response.action_tooltip(locale::tr(ui, "Individual tiles randomly picks from the selected tiles. Rectangles of tiles places a whole rectangle in each matching cell."));
+                            ui.set_max_width(mode_width);
+                            let choices = [(locale::tr(ui, "Individual tiles"), None),
+                                           (locale::tr(ui, "Rectangles of tiles"), None)];
+                            let index = usize::from(stamp);
+                            if let Some(picked) = source_controls::form_select(
+                                ui, "rule-output-mode", 30., &choices, Some(index), choices[index].0,
+                                appearance("Individual tiles randomly picks from the selected tiles. Rectangles of tiles places a whole rectangle in each matching cell."),
+                            ) {
+                                stamp = picked == 1;
                             }
                         },
                     );
@@ -911,47 +930,36 @@ impl EditorApp {
                 ui.set_min_width(width - 32.);
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(locale::tr(ui, "\"Out-of-bounds\" policy")).font(theme::TextRole::PropertyLabel.font()).color(rule_guidance::MUTED));
-                    let mut outside = draft.data["outOfBoundsValue"].as_i64();
-                    let before = outside;
-                    const DEFAULT: &str = "This rule should not apply when reading cells outside of layer bounds (default)";
-                    let values = source["intGridValues"].as_array().map(Vec::as_slice).unwrap_or(&[]);
-                    let default = locale::tr(ui, DEFAULT);
-                    let empty = locale::tr(ui, "Empty cells");
-                    let pick = locale::tr(ui, "-- Pick a value --");
-                    let label = |value| match value {
-                        None => default.to_owned(),
-                        Some(0) => empty.into(),
-                        Some(v) if v < 0 => pick.into(),
-                        Some(v) => values.iter().find(|entry| entry["value"] == v)
-                            .and_then(|entry| entry["identifier"].as_str())
-                            .map_or_else(|| v.to_string(), |name| format!("{v} - {name}")),
+                    let current = draft.data["outOfBoundsValue"].as_i64();
+                    let values = source["intGridValues"].as_array().map(Vec::as_slice).unwrap_or_default();
+                    let mut choices = Vec::new();
+                    if current.is_some_and(|value| value < 0) {
+                        choices.push((current, locale::tr(ui, "-- Pick a value --").to_owned()));
+                    }
+                    choices.extend(out_of_bounds_choices(ui, values));
+                    let index = choices.iter().position(|(value, _)| *value == current);
+                    let options: Vec<_> = choices.iter().map(|(_, label)| (label.as_str(), None)).collect();
+                    let missing;
+                    let title = if let Some(index) = index {
+                        options[index].0
+                    } else {
+                        missing = current.unwrap_or_default().to_string();
+                        &missing
                     };
                     let width = ui.available_width().min(250.);
-                    ui.allocate_ui_with_layout(
+                    let picked = ui.allocate_ui_with_layout(
                         egui::vec2(width, 29.),
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
-                            let menu = source_controls::form_combo("rule-outside")
-                                .width(width)
-                                .truncate()
-                                .selected_text(RichText::new(label(before)).font(theme::TextRole::FormValue.font()))
-                                .show_ui(ui, |ui| {
-                                    if before.is_some_and(|value| value < 0) {
-                                        ui.selectable_value(&mut outside, before, label(before));
-                                    }
-                                    ui.selectable_value(&mut outside, None, default);
-                                    ui.selectable_value(&mut outside, Some(0), empty);
-                                    for value in values.iter().filter_map(|value| value["value"].as_i64()) {
-                                        ui.selectable_value(&mut outside, Some(value), label(Some(value)));
-                                    }
-                                });
-                            if guided {
-                                menu.response.action_tooltip(locale::tr(ui, "Choose the IntGrid value used when inspecting a cell outside the layer bounds. The default skips rules that need to read outside the level."));
-                            }
+                            ui.set_max_width(width);
+                            source_controls::form_select(
+                                ui, "rule-outside", 29., &options, index, title,
+                                appearance("Choose the IntGrid value used when inspecting a cell outside the layer bounds. The default skips rules that need to read outside the level."),
+                            )
                         },
-                    );
-                    if outside != before {
-                        draft.data["outOfBoundsValue"] = json!(outside);
+                    ).inner;
+                    if let Some(picked) = picked && Some(picked) != index {
+                        draft.data["outOfBoundsValue"] = json!(choices[picked].0);
                     }
                 });
             });
@@ -1449,26 +1457,19 @@ impl EditorApp {
                     ui.painter().hline(line.x_range(), line.top(), Stroke::new(1_f32, theme::LIGHT));
                     ui.add_space(8.);
                     source_controls::form_row(ui, "Checkboard mode", "checker", 148., |ui| {
-                        ui.spacing_mut().interact_size.y = 30.;
                         let choices = [
-                            ("None", "Off", true),
-                            ("Horizontal", "Horizontally", values[0] > 1),
-                            ("Vertical", "Vertically", values[1] > 1),
+                            ("None", locale::tr(ui, "Off"), true),
+                            ("Horizontal", locale::tr(ui, "Horizontally"), values[0] > 1),
+                            ("Vertical", locale::tr(ui, "Vertically"), values[1] > 1),
                         ];
-                        let label = choices.iter().find(|(value, _, _)| *value == checker)
-                            .map_or("Off", |(_, label, _)| *label);
-                        source_controls::form_combo("checker").width(244.)
-                            .selected_text(RichText::new(locale::tr(ui, label)).font(theme::TextRole::FormValue.font()))
-                            .show_ui(ui, |ui| {
-                                for (value, label, enabled) in choices {
-                                    if ui.add_enabled(enabled, egui::Button::selectable(
-                                        checker == value, locale::tr(ui, label),
-                                    )).clicked() {
-                                        checker = value;
-                                        ui.close();
-                                    }
-                                }
-                            });
+                        let index = choices.iter().position(|&(value, _, _)| value == checker);
+                        let options = choices.map(|(_, label, enabled)| (label, enabled));
+                        if let Some(picked) = source_controls::form_select(
+                            ui, "checker", 30., &options, index, options[index.unwrap_or(0)].0,
+                            source_controls::FormSelectAppearance::Normal,
+                        ) {
+                            checker = choices[picked].0;
+                        }
                     });
                 };
                 if height > viewport_height {
@@ -1564,9 +1565,8 @@ impl EditorApp {
                     248.,
                 ),
             ] {
-                ui.horizontal(|ui| {
+                source_controls::form_row(ui, label, key, 60., |ui| {
                     ui.spacing_mut().item_spacing.x = 0.;
-                    source_controls::property_label_with_width(ui, label, key, 60.);
                     if let Some(value) =
                         source_controls::number_input_sized(ui, key, &current, style, width)
                     {

@@ -693,11 +693,9 @@ fn color_picker(
                             let mut text = draft.hex.clone();
                             let field = ui.add_sized(
                                 [if allow_null { 182. } else { 228. }, 44.],
-                                egui::TextEdit::singleline(&mut text)
+                                source_controls::form_text_box(&mut text)
                                     .hint_text("rrggbb")
-                                    .font(theme::TextRole::FormValue.font())
                                     .text_color(Color32::WHITE)
-                                    .vertical_align(egui::Align::Center)
                                     .margin(egui::Margin {
                                         left: 17,
                                         right: 4,

@@ -342,8 +342,7 @@ impl EditorApp {
         );
         let button = ui
             .interact(hit, ui.id().with("rule-values-layout"), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .action_tooltip(locale::tr(ui, "Value palette layout"));
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
         ui.painter().rect_filled(
             hit,
             2.,
@@ -353,15 +352,13 @@ impl EditorApp {
                 theme::DARK
             },
         );
-        egui::Image::new(egui::include_image!("../../assets/icons/gridView.svg"))
+        source_controls::columns_icon(columns)
             .paint_at(ui, Rect::from_center_size(hit.center(), Vec2::splat(18.)));
-        if let Some(columns) = source_controls::palette_columns_menu(&button) {
-            if columns == 1 {
-                self.settings.delete_ui_state(&key, project.as_deref());
-            } else {
-                self.settings
-                    .set_ui_state_int(&key, project.as_deref(), columns as i64);
-            }
+        if let Some(next) = source_controls::palette_columns_menu(&button, columns)
+            && next != columns
+        {
+            self.settings
+                .set_ui_state_int(&key, project.as_deref(), next as i64);
         }
         rect.height()
     }
