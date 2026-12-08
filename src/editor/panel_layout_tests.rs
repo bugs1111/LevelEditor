@@ -1013,6 +1013,8 @@ fn source_layer_form_keeps_the_outer_scrollbar_out_of_the_column_grid() {
 
 #[test]
 fn source_layer_sidebar_keeps_full_width_compact_rows_and_selects_by_icon() {
+    use egui::emath::GuiRounding as _;
+
     let ctx = egui::Context::default();
     theme::configure(&ctx);
     theme::use_reference_layout_fonts(&ctx);
@@ -1055,31 +1057,38 @@ fn source_layer_sidebar_keeps_full_width_compact_rows_and_selects_by_icon() {
     };
     draw(&mut app, vec![]);
     let output = draw(&mut app, vec![]);
-    let selected = output.shapes.iter().find_map(|shape| match &shape.shape {
-        egui::Shape::Rect(rect) if rect.fill == theme::ACCENT && rect.rect.width() > 100. => {
-            Some(rect.rect)
-        }
+    let mut rects = output.shapes.iter().filter_map(|shape| match &shape.shape {
+        egui::Shape::Rect(rect) => Some(rect),
         _ => None,
     });
+    let list = rects
+        .clone()
+        .find(|r| r.fill == theme::DARK && r.rect.height() > 500.)
+        .expect("full-height layer list")
+        .rect;
+    assert_eq!(list.x_range(), egui::Rangef::new(20., 270.));
+    assert!(list.bottom() >= 875.5, "{list:?}");
+    let search = rects
+        .clone()
+        .find(|r| {
+            r.fill == theme::DARK
+                && r.rect.x_range() == list.x_range()
+                && r.rect.bottom() <= list.top()
+        })
+        .expect("layer search box")
+        .rect;
+    assert_eq!(list.top(), search.bottom() + 4.);
+    let selected = rects
+        .find(|r| r.fill == theme::ACCENT && list.contains_rect(r.rect) && r.rect.width() > 100.)
+        .expect("selected layer row")
+        .rect;
+    let row_origin = (list.min + egui::vec2(5., 5.)).round_to_pixels(ctx.pixels_per_point());
     assert_eq!(
         selected,
-        Some(Rect::from_min_size(
-            egui::pos2(25., 194.),
-            egui::vec2(240., 34.)
-        ))
+        Rect::from_min_size(row_origin, egui::vec2(240., 34.))
     );
-    let list = output.shapes.iter().find_map(|shape| match &shape.shape {
-        egui::Shape::Rect(rect) if rect.fill == theme::DARK && rect.rect.height() > 500. => {
-            Some(rect.rect)
-        }
-        _ => None,
-    });
-    let list = list.expect("full-height layer list");
-    assert_eq!(list.x_range(), egui::Rangef::new(20., 270.));
-    assert!((list.top() - 189.).abs() < 0.5, "{list:?}");
-    assert!(list.bottom() >= 875.5, "{list:?}");
 
-    let pos = egui::pos2(65., 246.);
+    let pos = selected.left_center() + egui::vec2(40., selected.height() + 1.);
     for pressed in [true, false] {
         draw(
             &mut app,
