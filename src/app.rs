@@ -391,6 +391,7 @@ pub struct EditorApp {
     crash: Option<(String, Option<PathBuf>)>,
     last_chance: Option<(String, Instant)>,
     resource_missing: Vec<(PathBuf, Vec<i64>, String)>,
+    layer_dialog: Option<panels::LayerDialog>,
     atlas_remaps: std::collections::VecDeque<resources::PendingAtlasRemap>,
     level_resize: Option<level_resize::LevelResize>,
     preview_tile: Option<i32>,
@@ -638,6 +639,7 @@ impl EditorApp {
             crash: None,
             last_chance: None,
             resource_missing: Vec::new(),
+            layer_dialog: None,
             atlas_remaps: Default::default(),
             level_resize: None,
             preview_tile: None,
@@ -781,6 +783,7 @@ impl EditorApp {
         self.rebuilding_auto_layers = None;
         self.auto_layer_rebuild_progress = None;
         self.resource_missing.clear();
+        self.layer_dialog = None;
         self.atlas_remaps.clear();
         self.hidden.clear();
         self.dirty = false;

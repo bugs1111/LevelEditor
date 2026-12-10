@@ -1580,6 +1580,46 @@ fn draw_first_field_definition(
 }
 
 #[test]
+fn level_field_inputs_show_their_own_hover_help() {
+    let mut project = Project::new();
+    project
+        .add_field_definition(None, "Score", "Int", false)
+        .unwrap();
+    let mut app = EditorApp::empty();
+    app.set_project(project);
+    let ctx = egui::Context::default();
+    theme::configure(&ctx);
+    ctx.style_mut(|style| style.interaction.tooltip_delay = 0.);
+    let view = draw_first_field_definition(&mut app, &ctx, vec![]);
+    for (label, help) in [
+        (
+            "Show in world view",
+            "If enabled, the value will be displayed in the World view, as well as near the current level.",
+        ),
+        ("Min", "Value should be GREATER than or EQUAL to this."),
+        ("Max", "Value should be LOWER than or EQUAL to this."),
+    ] {
+        let pos = view
+            .shapes
+            .iter()
+            .find_map(|shape| text_center(&shape.shape, label))
+            .unwrap_or_else(|| panic!("missing {label}"));
+        let mut output = egui::FullOutput::default();
+        for _ in 0..5 {
+            output =
+                draw_first_field_definition(&mut app, &ctx, vec![egui::Event::PointerMoved(pos)]);
+        }
+        assert!(
+            output
+                .shapes
+                .iter()
+                .any(|shape| text_center(&shape.shape, help).is_some()),
+            "wrong tooltip for {label}"
+        );
+    }
+}
+
+#[test]
 fn array_length_inputs_share_a_row_and_move_the_opposite_bound() {
     let mut project = Project::new();
     let uid = project
@@ -2188,6 +2228,57 @@ fn rule_selectors_cancel_locally_and_commit_confirmed_choices_as_one_edit() {
 }
 
 #[test]
+fn rules_assistant_has_help_for_both_values_tiles_and_stacking() {
+    let (mut app, layer, group) = intgrid_rule_app();
+    let ctx = egui::Context::default();
+    theme::configure(&ctx);
+    ctx.style_mut(|style| style.interaction.tooltip_delay = 0.);
+    app.begin_rule_wizard(&ctx, layer, Some(group));
+    let mut draw = |events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200., 1200.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| app.rule_wizard(ctx),
+        )
+    };
+    draw(vec![]);
+    draw(vec![]);
+    let view = draw(vec![]);
+    let mut badges: Vec<_> = view
+        .shapes
+        .iter()
+        .filter_map(|s| text_center(&s.shape, "?"))
+        .collect();
+    badges.sort_by(|a, b| a.y.total_cmp(&b.y));
+    assert_eq!(badges.len(), 4);
+    assert!(
+        (badges[0].x - badges[2].x).abs() < 1.,
+        "heading help should align with the value help"
+    );
+    for (pos, expected) in badges
+        .into_iter()
+        .zip(["paint", "neighbor", "green", "transparent"])
+    {
+        for _ in 0..3 {
+            draw(vec![egui::Event::PointerMoved(pos)]);
+        }
+        let view = draw(vec![]);
+        assert!(
+            view.shapes.iter().any(
+                |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains(expected))
+            ),
+            "missing help for {expected}"
+        );
+    }
+}
+
+#[test]
 fn assistant_intgrid_selects_commit_sparse_values_on_update_only() {
     let (mut app, layer, group) = intgrid_rule_app();
     let before = app.project.as_ref().unwrap().json.clone();
@@ -2292,6 +2383,120 @@ fn rule_value_palette_keeps_list_view_and_switches_back_to_a_grid() {
         );
     }
     assert_eq!(app.project.as_ref().unwrap().json, before);
+}
+
+fn assert_escape_returns_to_panel(app: &mut EditorApp, ctx: &egui::Context, label: &str) {
+    let panel = app.panel;
+    let before = app.project.as_ref().unwrap().json.clone();
+    let visible = |out: egui::FullOutput| {
+        out.shapes
+            .iter()
+            .any(|s| text_center(&s.shape, label).is_some())
+    };
+    draw_select_panel(app, ctx, vec![]);
+    assert!(
+        visible(draw_select_panel(app, ctx, vec![])),
+        "missing {label}"
+    );
+    press_form_keys(app, ctx, &[Key::Escape]);
+    assert_eq!(app.panel, panel);
+    assert!(
+        !visible(draw_select_panel(app, ctx, vec![])),
+        "still showing {label}"
+    );
+    assert!(app.pending.is_none());
+    assert_eq!(app.project.as_ref().unwrap().json, before);
+    assert!(!app.history.can_undo());
+}
+
+#[test]
+fn rule_group_confirmation_keys_cancel_or_apply_only_the_requested_change() {
+    use super::super::rule_detail::RuleOptions;
+    for (option, property) in [
+        (RuleOptions::Advanced, "usesWizard"),
+        (RuleOptions::RequireGroup, "isOptional"),
+    ] {
+        let (mut app, layer, group) = intgrid_rule_app();
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        let project = app.project.as_mut().unwrap();
+        project
+            .update_auto_rule_group(layer, group, &json!({property:true}))
+            .unwrap();
+        app.set_rule_options(&ctx, layer, group, None, option);
+        assert_escape_returns_to_panel(&mut app, &ctx, "Confirm");
+        app.set_rule_options(&ctx, layer, group, None, option);
+        draw_select_panel(&mut app, &ctx, vec![]);
+        draw_select_panel(&mut app, &ctx, vec![]);
+        press_form_keys(&mut app, &ctx, &[Key::Enter]);
+        assert_eq!(
+            app.project.as_ref().unwrap().layer_def(layer).unwrap()["autoRuleGroups"][0][property],
+            false,
+            "{property}"
+        );
+        assert!(app.last_chance.is_some());
+        assert_eq!(app.panel, Some(Panel::Rules));
+    }
+}
+
+#[test]
+fn escape_cancels_rule_remap_after_dismissing_the_name_prompt() {
+    let (mut app, layer, group) = intgrid_rule_app();
+    let ctx = egui::Context::default();
+    theme::configure(&ctx);
+    app.begin_group_remap(&ctx, layer, group);
+    draw_select_panel(&mut app, &ctx, vec![]);
+    click_form_label(&mut app, &ctx, "CONFIRM");
+    assert_escape_returns_to_panel(&mut app, &ctx, "Name this new group");
+    assert_escape_returns_to_panel(&mut app, &ctx, "CONFIRM");
+}
+
+#[test]
+fn escape_cancels_entity_transfer_after_dismissing_the_filter() {
+    let ctx = egui::Context::default();
+    theme::configure(&ctx);
+    let mut app = EditorApp::empty();
+    let mut project = Project::new();
+    let layer = project.add_layer("Origin", "Entities", 16).unwrap();
+    project.add_layer("Destination", "Entities", 16).unwrap();
+    app.set_project(project);
+    app.show_panel(Some(Panel::Layers));
+    app.definition_uid = Some(layer);
+    app.begin_entity_transfer(&ctx, layer);
+    draw_select_panel(&mut app, &ctx, vec![]);
+    open_form_select(&mut app, &ctx, "Pick entities");
+    press_form_keys(&mut app, &ctx, &[Key::Escape]);
+    assert!(!egui::Popup::is_any_open(&ctx));
+    assert_escape_returns_to_panel(&mut app, &ctx, "Pick entities");
+}
+
+#[test]
+fn escape_cancels_project_rename_and_backup_restore_without_file_actions() {
+    let ctx = egui::Context::default();
+    theme::configure(&ctx);
+    let mut app = EditorApp::empty();
+    let mut project = Project::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Example.ldtk");
+    project.path = Some(path.clone());
+    let id = egui::Id::new(("backup-browser", text(&project.json, "iid", "")));
+    app.set_project(project);
+    app.show_panel(Some(Panel::Project));
+    draw_select_panel(&mut app, &ctx, vec![]);
+    click_form_label(&mut app, &ctx, "RENAME PROJECT");
+    assert_escape_returns_to_panel(&mut app, &ctx, "Rename");
+    ctx.data_mut(|data| {
+        data.insert_temp(
+            id,
+            BackupBrowser {
+                original: path,
+                backups: vec![],
+                restore: Some(dir.path().join("Backup.ldtk")),
+            },
+        )
+    });
+    assert_escape_returns_to_panel(&mut app, &ctx, "Restore backup");
+    assert_escape_returns_to_panel(&mut app, &ctx, "No backups found.");
 }
 
 #[test]

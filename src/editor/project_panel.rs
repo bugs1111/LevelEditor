@@ -1608,6 +1608,18 @@ mod tests {
         assert!((backgrounds.left() - export_heading.left()).abs() <= 1.);
         label(&output, "Max backup files:").expect("backup limit when backups are enabled");
 
+        ctx.style_mut(|style| style.interaction.tooltip_delay = 0.);
+        let badge = egui::pos2(backgrounds.left() + 250. - 12., backgrounds.center().y);
+        for _ in 0..3 {
+            frame(&mut app, &ctx, vec![egui::Event::PointerMoved(badge)]);
+        }
+        let hovered = frame(&mut app, &ctx, vec![]);
+        label(
+            &hovered,
+            "Include the level background color or image in exported PNGs.",
+        )
+        .expect("PNG background help");
+
         app.project.as_mut().unwrap().json["simplifiedExport"] = json!(true);
         let output = frame(&mut app, &ctx, vec![]);
         assert!(label(&output, "Export as PNG").is_none());

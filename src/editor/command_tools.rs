@@ -239,7 +239,7 @@ impl EditorApp {
         if !self.command_open {
             return;
         }
-        project_dialogs::show_dialog(
+        let modal = project_dialogs::show_dialog(
             ctx,
             egui::Id::new("command-runner"),
             "Project command",
@@ -292,12 +292,14 @@ impl EditorApp {
                     let close = ui.add_enabled_ui(!running, |ui| {
                         project_dialogs::button(ui, "Close", size, true, 13.333)
                     });
-                    if close.inner.clicked() {
-                        self.command_open = false;
-                    }
-                });
+                    close.inner.clicked()
+                })
+                .inner
             },
         );
+        if self.command_result.is_none() && (modal.inner || modal.should_close()) {
+            self.command_open = false;
+        }
     }
 }
 

@@ -843,10 +843,14 @@ impl EditorApp {
         if selector_open {
             return;
         }
-        if update_dialog::is_open(ctx) || !self.atlas_remaps.is_empty() {
+        if update_dialog::is_open(ctx)
+            || self.layer_dialog.is_some()
+            || !self.atlas_remaps.is_empty()
+        {
             return;
         }
         if world_form_dialog::is_open(ctx)
+            || self.world_context.no_room
             || Self::definition_removal_open(ctx)
             || Self::backup_restore_open(ctx)
             || Self::home_backup_delete_open(ctx)
@@ -862,6 +866,7 @@ impl EditorApp {
         }
         if self.enum_sync_is_open()
             || panels::enum_value_removal_open(ctx)
+            || panels::icon_picker_open(ctx)
             || self.layer_bake.is_some()
             || self.int_grid_removal.is_some()
             || self.rule_draft.is_some()
@@ -1121,6 +1126,13 @@ impl EditorApp {
                 continue;
             }
             if focus || self.command_palette {
+                continue;
+            }
+            if self.panel == Some(Panel::Rules)
+                && key == Key::R
+                && modifiers == egui::Modifiers::SHIFT
+            {
+                self.canvas_display_shortcut(key, modifiers);
                 continue;
             }
             if let Some(index) = [

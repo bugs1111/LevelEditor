@@ -220,7 +220,7 @@ fn wizard_value(ui: &mut egui::Ui, values: &[Value], value: &mut i64, outer: boo
     } else {
         "Main IntGrid value"
     };
-    ui.label(RichText::new(locale::tr(ui, label)).font(theme::TextRole::PropertyLabel.font()));
+    source_controls::property_label_left_aligned(ui, label, label, ui.available_width());
     ui.add_space(4.);
     let empty = locale::tr(
         ui,
@@ -572,8 +572,8 @@ impl EditorApp {
                                             source_controls::form_heading(ui, "4. Options");
                                             ui.add_space(6.);
                                             let mut stack = !w.break_on_match;
-                                            ui.horizontal(|ui| {
-                                                ui.label(locale::tr(ui, "Allow rules to stack"));
+                                            let label = "Allow rules to stack";
+                                            source_controls::form_row_left_wrapped(ui, label, label, left_width - 40., |ui| {
                                                 source_controls::checkbox(ui, &mut stack, "");
                                             });
                                             w.break_on_match = !stack;
@@ -747,7 +747,7 @@ impl EditorApp {
         let mut choose_name = false;
         let mut cancel = false;
         let default_name = locale::format_ctx(ctx, "{name} copy", &[("name", &state.original)]);
-        egui::Modal::new(id)
+        let modal = egui::Modal::new(id)
             .frame(project_dialogs::dialog_frame(0))
             .backdrop_color(Color32::from_black_alpha(153))
             .show(ctx, |ui| {
@@ -817,7 +817,7 @@ impl EditorApp {
                         });
                     });
             });
-        if cancel {
+        if cancel || (state.name.is_none() && modal.should_close()) {
             return false;
         }
         if choose_name {

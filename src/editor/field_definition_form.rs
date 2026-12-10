@@ -567,16 +567,22 @@ impl EditorApp {
             source_controls::form_row(ui, "Limits", "Limits", FIELD_LABEL_WIDTH, |ui| {
                 ui.spacing_mut().item_spacing.x = 4.;
                 let width = ((ui.available_width() - 24.) / 2.).max(40.);
-                for key in ["min", "max"] {
+                for (key, hint) in [("min", "Min"), ("max", "Max")] {
                     if key == "max" {
                         ui.label(locale::tr(ui, "to"));
                     }
                     let current = def[key].as_f64().map(|value| value.to_string());
-                    if let Some(raw) = ui_fields::buffered_text_sized(
+                    if let Some(raw) = source_controls::edit_text(
                         ui,
                         key,
                         current.as_deref().unwrap_or(""),
-                        egui::vec2(width, 33.),
+                        |ui, draft, id| {
+                            let edit = source_controls::form_text_box(draft)
+                                .id(id)
+                                .hint_text(locale::tr(ui, hint))
+                                .desired_width(width);
+                            source_controls::input_help(ui.add_sized([width, 33.], edit), key)
+                        },
                     ) {
                         patch[key] = source_field_number(&raw, kind);
                     }
@@ -1127,7 +1133,14 @@ impl EditorApp {
                         let checkbox = ui.allocate_ui_with_layout(
                             egui::vec2(world_width - 4., 32.),
                             egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| source_checkbox(ui, &mut world_view, "Show in world view"),
+                            |ui| {
+                                source_controls::checkbox_with_help(
+                                    ui,
+                                    &mut world_view,
+                                    "Show in world view",
+                                    "editorShowInWorld",
+                                )
+                            },
                         );
                         if checkbox.inner.changed() {
                             patch["editorShowInWorld"] = json!(world_view);

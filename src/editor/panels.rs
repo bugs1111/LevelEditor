@@ -9,6 +9,10 @@ mod enum_sync_dialog;
 pub(super) use enum_sync_dialog::PendingSync;
 #[path = "image_picker.rs"]
 mod image_picker;
+#[path = "layer_dialog.rs"]
+mod layer_dialog;
+pub(super) use layer_dialog::LayerDialog;
+use layer_dialog::RemapOptions;
 #[cfg(test)]
 #[path = "layer_settings_tests.rs"]
 mod layer_settings_tests;
@@ -99,6 +103,15 @@ fn embedded_tileset_notice(ui: &mut egui::Ui) {
         3.,
         2.,
     ));
+}
+
+#[derive(Clone, Copy)]
+struct IconPickerOpen;
+
+pub(super) fn icon_picker_open(ctx: &egui::Context) -> bool {
+    // egui remembers the previous frame's modal even after it was dismissed.
+    ctx.memory(|mem| mem.top_modal_layer())
+        .is_some_and(|layer| ctx.data(|data| data.get_temp::<IconPickerOpen>(layer.id).is_some()))
 }
 
 pub(super) fn enum_value_removal_open(ctx: &egui::Context) -> bool {
@@ -508,25 +521,27 @@ impl EditorApp {
             .data_mut(|data| data.get_temp::<String>(rename_key))
         {
             let mut close = false;
-            project_dialogs::show_dialog(ui.ctx(), rename_key, "Rename project", 440., |ui| {
-                ui.label(locale::tr(
-                    ui,
-                    "New file name; the project extension is kept.",
-                ));
-                ui.add_sized(
-                    [ui.available_width(), 30.],
-                    source_controls::form_text_box(&mut name),
-                );
-                ui.horizontal_wrapped(|ui| {
-                    if project_dialogs::action(ui, "Rename", true).clicked() {
-                        self.request(ui.ctx(), Action::RenameProject(name.clone()));
-                        close = true;
-                    }
-                    if project_dialogs::action(ui, "Cancel", false).clicked() {
-                        close = true;
-                    }
+            let modal =
+                project_dialogs::show_dialog(ui.ctx(), rename_key, "Rename project", 440., |ui| {
+                    ui.label(locale::tr(
+                        ui,
+                        "New file name; the project extension is kept.",
+                    ));
+                    ui.add_sized(
+                        [ui.available_width(), 30.],
+                        source_controls::form_text_box(&mut name),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        if project_dialogs::action(ui, "Rename", true).clicked() {
+                            self.request(ui.ctx(), Action::RenameProject(name.clone()));
+                            close = true;
+                        }
+                        if project_dialogs::action(ui, "Cancel", false).clicked() {
+                            close = true;
+                        }
+                    });
                 });
-            });
+            close |= modal.should_close();
             ui.ctx().data_mut(|data| {
                 if close {
                     data.remove::<String>(rename_key);
@@ -540,59 +555,69 @@ impl EditorApp {
             .data_mut(|data| data.get_temp::<BackupBrowser>(browser_key))
         {
             let mut close = false;
-            project_dialogs::show_dialog(ui.ctx(), browser_key, "Project backups", 560., |ui| {
-                ui.label(browser.original.display().to_string());
-                if let Some(backup) = browser.restore.clone() {
-                    ui.colored_label(theme::ACCENT,locale::tr(ui, "Restoring replaces the current project with this backup. The current version will be backed up first."));
-                    ui.label(backup.display().to_string());
-                    ui.horizontal_wrapped(|ui| {
-                        if project_dialogs::action(ui, "Restore backup", true).clicked() {
-                            self.request(
-                                ui.ctx(),
-                                Action::RestoreBackup {
-                                    backup,
-                                    original: browser.original.clone(),
-                                },
-                            );
-                            close = true;
-                        }
-                        if project_dialogs::action(ui, "Back", false).clicked() {
-                            browser.restore = None;
-                        }
-                    });
-                } else if browser.backups.is_empty() {
-                    ui.label(locale::tr(ui, "No backups found."));
-                } else {
-                    egui::ScrollArea::vertical()
-                        .max_height(360.)
-                        .show(ui, |ui| {
-                            for backup in &browser.backups {
-                                ui.horizontal_wrapped(|ui| {
-                                    let suffix = if backup.crash {
-                                        locale::tr(ui, " (crash recovery)")
-                                    } else {
-                                        ""
-                                    };
-                                    ui.label(format!("{}{suffix}", backup.timestamp));
-                                    if project_dialogs::action(ui, "Open", false).clicked() {
-                                        self.request(
-                                            ui.ctx(),
-                                            Action::OpenBackup {
-                                                backup: backup.path.clone(),
-                                                original: browser.original.clone(),
-                                            },
-                                        );
-                                        close = true;
-                                    }
-                                    if project_dialogs::action(ui, "Restore…", false).clicked() {
-                                        browser.restore = Some(backup.path.clone());
-                                    }
-                                });
+            let modal = project_dialogs::show_dialog(
+                ui.ctx(),
+                browser_key,
+                "Project backups",
+                560.,
+                |ui| {
+                    ui.label(browser.original.display().to_string());
+                    if let Some(backup) = browser.restore.clone() {
+                        ui.colored_label(theme::ACCENT,locale::tr(ui, "Restoring replaces the current project with this backup. The current version will be backed up first."));
+                        ui.label(backup.display().to_string());
+                        ui.horizontal_wrapped(|ui| {
+                            if project_dialogs::action(ui, "Restore backup", true).clicked() {
+                                self.request(
+                                    ui.ctx(),
+                                    Action::RestoreBackup {
+                                        backup,
+                                        original: browser.original.clone(),
+                                    },
+                                );
+                                close = true;
+                            }
+                            if project_dialogs::action(ui, "Back", false).clicked() {
+                                browser.restore = None;
                             }
                         });
-                }
-                close |= project_dialogs::action(ui, "Close", false).clicked();
-            });
+                    } else if browser.backups.is_empty() {
+                        ui.label(locale::tr(ui, "No backups found."));
+                    } else {
+                        egui::ScrollArea::vertical()
+                            .max_height(360.)
+                            .show(ui, |ui| {
+                                for backup in &browser.backups {
+                                    ui.horizontal_wrapped(|ui| {
+                                        let suffix = if backup.crash {
+                                            locale::tr(ui, " (crash recovery)")
+                                        } else {
+                                            ""
+                                        };
+                                        ui.label(format!("{}{suffix}", backup.timestamp));
+                                        if project_dialogs::action(ui, "Open", false).clicked() {
+                                            self.request(
+                                                ui.ctx(),
+                                                Action::OpenBackup {
+                                                    backup: backup.path.clone(),
+                                                    original: browser.original.clone(),
+                                                },
+                                            );
+                                            close = true;
+                                        }
+                                        if project_dialogs::action(ui, "Restore…", false).clicked()
+                                        {
+                                            browser.restore = Some(backup.path.clone());
+                                        }
+                                    });
+                                }
+                            });
+                    }
+                    close |= project_dialogs::action(ui, "Close", false).clicked();
+                },
+            );
+            if modal.should_close() {
+                close |= browser.restore.take().is_none();
+            }
             ui.ctx().data_mut(|data| {
                 if close {
                     data.remove::<BackupBrowser>(browser_key);
@@ -984,64 +1009,6 @@ impl EditorApp {
         let kind = text(&def, "type", "");
         if kind == "IntGrid" || kind == "AutoLayer" {
             self.source_generated_layer_settings(ui, &def);
-        }
-        if let Some(key) = self.selected
-            && let Some((index, instance)) = self
-                .project
-                .as_ref()
-                .and_then(|p| p.level(key))
-                .and_then(|l| l["layerInstances"].as_array())
-                .and_then(|a| {
-                    a.iter()
-                        .enumerate()
-                        .find(|(_, li)| li["layerDefUid"] == uid)
-                })
-                .map(|(i, l)| (i, l.clone()))
-        {
-            collapsing(ui, "Current level instance", |ui| {
-                let patch = form(
-                    ui,
-                    &instance,
-                    &[
-                        P("visible", "Visible", W::Bool),
-                        P("seed", "Random seed", W::Int(0, 9_999_999)),
-                        P("pxOffsetX", "Horizontal offset", W::Int(-65536, 65536)),
-                        P("pxOffsetY", "Vertical offset", W::Int(-65536, 65536)),
-                    ],
-                );
-                if changed(&patch) {
-                    self.edit_level("Layer instance changed", key, |p| {
-                        let li = p.layer_mut(key, index).ok_or_else(|| {
-                            ldtk_core::Error::Invalid("layer instance missing".into())
-                        })?;
-                        apply_patch(li, &patch);
-                        p.refresh_derived_data()?;
-                        p.rebuild_auto_layers(key)
-                    });
-                }
-                if kind == "Tiles" || kind == "AutoLayer" || kind == "IntGrid" {
-                    let options = remap_options(
-                        ui,
-                        ("instance", uid),
-                        false,
-                        ldtk_core::TilesetRemap::TileIds,
-                    );
-                    let mut override_uid = instance["overrideTilesetUid"].as_i64().unwrap_or(-1);
-                    let old = override_uid;
-                    self.tileset_choice(ui, "Tileset override (this level)", &mut override_uid);
-                    if old != override_uid {
-                        self.edit_level("Layer tileset override changed", key, |p| {
-                            p.set_layer_tileset_override(
-                                key,
-                                index,
-                                (override_uid >= 0).then_some(override_uid),
-                                options.mode,
-                                options.allow_loss,
-                            )
-                        });
-                    }
-                }
-            });
         }
     }
 
@@ -2295,12 +2262,17 @@ impl EditorApp {
                 },
             ))
             .clicked();
-        let open = opened || ctx.data(|data| data.get_temp::<bool>(id)).unwrap_or(false);
-        if !open {
+        if !opened && !ctx.data(|data| data.get_temp::<IconPickerOpen>(id).is_some()) {
             return None;
         }
         let (picked, keep_open) = self.show_icon_atlas_picker(&ctx, id, uid, tile, opened);
-        ctx.data_mut(|data| data.insert_temp(id, keep_open));
+        ctx.data_mut(|data| {
+            if keep_open {
+                data.insert_temp(id, IconPickerOpen);
+            } else {
+                data.remove::<IconPickerOpen>(id);
+            }
+        });
         picked
     }
 
@@ -2420,7 +2392,7 @@ impl EditorApp {
             ("Tiles layout", "tileGridSize"),
             ("Enum for tile marking", "tagsSourceEnumUid"),
         ];
-        let label_width = std::iter::once(("Tags", "tags"))
+        let label_width = std::iter::once(("Tags", "tilesetTags"))
             .chain(editable_rows.into_iter().filter(|_| !embedded))
             .map(|(label, key)| source_controls::property_label_intrinsic_width(ui, label, key))
             .fold(
@@ -2501,32 +2473,42 @@ impl EditorApp {
                     ui.spacing_mut().button_padding.x = number_padding;
                     ui.spacing_mut().interact_size.x = width;
                     for (key, min, original, caption) in controls {
-                        let mut value = original;
-                        ui_commit::sized_drag_value(
+                        // Preview drag changes locally. Remapping starts once, on release.
+                        let drag_id = ui.make_persistent_id(("atlas-layout", uid, key));
+                        let mut value = ui.data(|d| d.get_temp::<i64>(drag_id)).unwrap_or(original);
+                        let response = ui_commit::sized_drag_value(
                             ui,
                             [width, 32.],
                             egui::DragValue::new(&mut value)
                                 .range(min..=max)
                                 .update_while_editing(false),
                         );
-                        if value != original {
-                            patch[key] = json!(value);
+                        let response = source_controls::input_help(response, key);
+                        if response.dragged() {
+                            ui.data_mut(|d| d.insert_temp(drag_id, value));
+                        } else {
+                            ui.data_mut(|d| d.remove::<i64>(drag_id));
+                            if (response.changed() || response.drag_stopped()) && value != original
+                            {
+                                patch[key] = json!(value);
+                            }
                         }
                         ui.add(egui::Label::new(caption).extend());
                     }
                 });
             });
         }
-        let changed_tags = source_controls::form_row(ui, "Tags", "tags", label_width, |ui| {
-            ui.spacing_mut().item_spacing.x = 0.;
-            tag_editor::show(
-                ui,
-                self.project.as_ref().unwrap(),
-                tag_editor::Field::Definition("tilesets"),
-                uid,
-                &def["tags"],
-            )
-        });
+        let changed_tags =
+            source_controls::form_row(ui, "Tags", "tilesetTags", label_width, |ui| {
+                ui.spacing_mut().item_spacing.x = 0.;
+                tag_editor::show(
+                    ui,
+                    self.project.as_ref().unwrap(),
+                    tag_editor::Field::Definition("tilesets"),
+                    uid,
+                    &def["tags"],
+                )
+            });
         if let Some(change) = changed_tags {
             self.edit("Tileset tags changed", |p| match change {
                 tag_editor::Change::Set(value) => {
@@ -2625,14 +2607,20 @@ impl EditorApp {
         if embedded {
             return;
         }
-        let options = remap_options(
-            ui,
-            ("tileset", uid),
-            false,
-            ldtk_core::TilesetRemap::AtlasCoordinates,
-        );
         if changed(&patch) {
-            self.apply_tileset_form_patch(ui.ctx(), &def, patch, options);
+            let options = RemapOptions::new(ldtk_core::TilesetRemap::AtlasCoordinates);
+            let recut = ["tileGridSize", "padding", "spacing"]
+                .iter()
+                .any(|key| patch.get(key).is_some());
+            if def["relPath"].is_string() && (patch["relPath"].is_string() || recut) {
+                self.layer_dialog = Some(LayerDialog::Recut {
+                    uid,
+                    patch,
+                    options,
+                });
+            } else {
+                self.apply_tileset_form_patch(ui.ctx(), &def, patch, options);
+            }
         }
         if in_definition_panel {
             return;
@@ -3286,67 +3274,6 @@ struct BackupBrowser {
     restore: Option<PathBuf>,
 }
 
-#[derive(Clone, Copy)]
-struct RemapOptions {
-    mode: ldtk_core::TilesetRemap,
-    allow_loss: bool,
-    clear_overrides: bool,
-}
-fn remap_options(
-    ui: &mut egui::Ui,
-    key: impl std::hash::Hash,
-    overrides: bool,
-    default: ldtk_core::TilesetRemap,
-) -> RemapOptions {
-    let id = ui.make_persistent_id(("tileset-remapping", key));
-    let mut options = ui
-        .data_mut(|data| data.get_temp::<RemapOptions>(id))
-        .unwrap_or(RemapOptions {
-            mode: default,
-            allow_loss: false,
-            clear_overrides: false,
-        });
-    collapsing(ui, "Existing tile references", |ui| {
-        use ldtk_core::TilesetRemap::{AtlasCoordinates, Clear, TileIds};
-        let labels = [
-            "Keep tile numbers",
-            "Keep image positions",
-            "Clear affected tiles",
-        ];
-        let choices = labels.map(|label| (locale::tr(ui, label), None));
-        let current = match options.mode {
-            TileIds => 0,
-            AtlasCoordinates => 1,
-            Clear => 2,
-        };
-        if let Some(index) = source_controls::form_select(
-            ui,
-            id.with("mode"),
-            30.,
-            &choices,
-            Some(current),
-            choices[current].0,
-            source_controls::FormSelectAppearance::Normal,
-        ) {
-            options.mode = [TileIds, AtlasCoordinates, Clear][index];
-        }
-        source_controls::checkbox(
-            ui,
-            &mut options.allow_loss,
-            "Allow removal of references that no longer fit",
-        );
-        if overrides {
-            source_controls::checkbox(
-                ui,
-                &mut options.clear_overrides,
-                "Reset tileset overrides in all levels",
-            );
-        }
-    });
-    ui.data_mut(|data| data.insert_temp(id, options));
-    options
-}
-
 fn relative_path_patch(project: &Project, patch: &mut Value, key: &str) -> ldtk_core::Result<()> {
     if project.path.is_some()
         && let Some(path) = patch[key].as_str()
@@ -3435,8 +3362,8 @@ mod tests {
     fn tileset_remapping_uses_the_shared_keyboard_navigable_select() {
         let ctx = egui::Context::default();
         theme::configure(&ctx);
-        let draw = |events| {
-            let mut mode = ldtk_core::TilesetRemap::TileIds;
+        let mut options = RemapOptions::new(ldtk_core::TilesetRemap::TileIds);
+        let mut draw = |events| {
             let output = ctx.run(
                 egui::RawInput {
                     events,
@@ -3445,19 +3372,11 @@ mod tests {
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         ui.set_max_width(440.);
-                        let section = ui.make_persistent_id("Existing tile references");
-                        let mut state =
-                            egui::collapsing_header::CollapsingState::load_with_default_open(
-                                ctx, section, true,
-                            );
-                        state.set_open(true);
-                        state.store(ctx);
-                        mode =
-                            remap_options(ui, "test", false, ldtk_core::TilesetRemap::TileIds).mode;
+                        options.show(ui, false);
                     });
                 },
             );
-            (output, mode)
+            (output, options.mode)
         };
         draw(vec![]);
         let (output, _) = draw(vec![]);
@@ -3651,7 +3570,8 @@ mod tests {
         }
         let (scrolled, scrolled_view) = atlas(&draw(vec![]));
         assert!((scrolled.width() - scaled.width()).abs() < 0.1);
-        assert!(scrolled_view.top() < view.top());
+        // No persistent remap footer remains below the atlas to scroll into view.
+        assert_eq!(scrolled_view, view);
     }
 
     #[test]
@@ -5333,7 +5253,10 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    app.source_panel(ctx, Panel::Enums);
+                    app.shortcuts(ctx);
+                    if app.panel == Some(Panel::Enums) {
+                        app.source_panel(ctx, Panel::Enums);
+                    }
                 },
             )
         };
@@ -5383,6 +5306,25 @@ mod tests {
         assert_eq!(app.project.as_ref().unwrap().json, before);
         assert!(!app.history.can_undo());
         assert!(image_in(frame(&mut app, vec![]), true).is_none());
+
+        click(&mut app, preview.center(), egui::PointerButton::Primary);
+        frame(&mut app, vec![]);
+        assert!(image_in(frame(&mut app, vec![]), true).is_some());
+        frame(
+            &mut app,
+            vec![egui::Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+        );
+        assert_eq!(app.panel, Some(Panel::Enums));
+        assert!(image_in(frame(&mut app, vec![]), true).is_none());
+        assert_eq!(app.project.as_ref().unwrap().json, before);
+        assert!(!app.history.can_undo());
+        assert_eq!(app.selected_tile_ids_for(atlas), vec![7]);
 
         click(&mut app, preview.center(), egui::PointerButton::Primary);
         frame(&mut app, vec![]);

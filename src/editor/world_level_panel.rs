@@ -351,7 +351,8 @@ fn property_row(
     label_width: f32,
     body: impl FnOnce(&mut egui::Ui),
 ) {
-    source_controls::form_grid_row(ui, label, label, egui::vec2(label_width, 33.), |ui| {
+    let key = if label == "Size" { "levelSize" } else { label };
+    source_controls::form_grid_row(ui, label, key, egui::vec2(label_width, 33.), |ui| {
         ui.spacing_mut().item_spacing.x = 3.;
         body(ui);
     });
@@ -1450,6 +1451,20 @@ mod tests {
             .unwrap();
         assert!(has_shadow(frame(&mut app, &ctx, Panel::World, vec![])));
     }
+    #[test]
+    fn level_size_badge_explains_level_dimensions_in_both_panels() {
+        for panel in [Panel::Level, Panel::World] {
+            let (mut app, ctx) = editor();
+            ctx.style_mut(|style| style.interaction.tooltip_delay = 0.);
+            let mut view = frame(&mut app, &ctx, panel, vec![]);
+            let pos = egui::pos2(8. + LEVEL_LABEL_WIDTH - 12., label(&view, "Size").y);
+            for _ in 0..5 {
+                view = frame(&mut app, &ctx, panel, vec![egui::Event::PointerMoved(pos)]);
+            }
+            label(&view, "Level width and height in px.");
+        }
+    }
+
     #[test]
     fn source_level_uses_paired_coords_size_and_default_background() {
         let (mut app, ctx) = editor();

@@ -636,7 +636,7 @@ impl EditorApp {
         }
     }
     pub(super) fn resource_dialog(&mut self, ctx: &egui::Context) {
-        if self.atlas_remap_dialog(ctx) {
+        if self.show_layer_dialog(ctx) || self.atlas_remap_dialog(ctx) {
             return;
         }
         let Some((path, _, _)) = self.resource_missing.first() else {

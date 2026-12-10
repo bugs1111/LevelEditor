@@ -459,7 +459,7 @@ impl EditorApp {
                 )
                 .action_tooltip(locale::tr(
                     ui,
-                    "Change the random seed of the current layer.",
+                    "Change the random seed of the current layer. Only rules with random variations are affected.",
                 ))
                 .clicked()
                 {
@@ -538,7 +538,7 @@ impl EditorApp {
                 &options,
                 index,
                 selected,
-                source_controls::FormSelectAppearance::Normal,
+                source_controls::FormSelectAppearance::Guided("You can use a different tileset in each level, as long as the tilesets share the exact same dimensions."),
             )
             .map(|i| choices[i].0)
             .filter(|&uid| Some(uid) != atlas)
@@ -1342,7 +1342,7 @@ impl EditorApp {
                                         if chance {
                                             "Random probability (%)"
                                         } else {
-                                            "Tile opacity"
+                                            "Opacity of the resulting tile (between 0.0 and 1.0)"
                                         },
                                     ))
                                     .changed()

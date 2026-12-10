@@ -429,15 +429,16 @@ fn modulo_field(
         |ui| {
             ui.set_width(100.);
             ui.spacing_mut().item_spacing.y = 0.;
-            ui.label(
+            let key = MODULO_FIELDS[index];
+            let caption = ui.label(
                 RichText::new(locale::tr(ui, label))
                     .font(theme::TextRole::PropertyLabel.font())
                     .color(Color32::WHITE),
             );
+            source_controls::input_help(caption, key);
             if current == 1 {
                 ui.visuals_mut().override_text_color = Some(theme::LIGHT);
             }
-            let key = MODULO_FIELDS[index];
             let current = current.to_string();
             let (min, max) = if index < 2 { (1, 40) } else { (-4096, 4096) };
             let edit = ui.make_persistent_id(key);
@@ -1500,10 +1501,8 @@ impl EditorApp {
                 .is_some();
         let close = modal.should_close();
         ctx.data_mut(|data| {
-            if close || numeric_input {
-                data.remove::<Rect>(rule_options_anchor_id());
-            }
             if close {
+                data.remove::<Rect>(rule_options_anchor_id());
                 data.remove::<RuleOptionsState>(id);
             } else {
                 data.insert_temp(
@@ -1786,12 +1785,12 @@ impl EditorApp {
         let (title, message) = if options == RuleOptions::Advanced {
             (
                 "Switch to advanced mode",
-                "Switch to advanced mode to edit these rules manually.",
+                "Advanced mode lets you edit and add rules manually. You will no longer be able to use the Rule Assistant for this group.",
             )
         } else {
             (
                 "Disable optional state",
-                "Removing the optional status clears this group's on/off state in all levels.",
+                "This group will apply to all levels. Each level's on/off setting for this group will be lost.",
             )
         };
         let modal = project_dialogs::show_dialog(ctx, id, title, 412., |ui| {
@@ -1804,7 +1803,11 @@ impl EditorApp {
             .inner
         });
         let (confirm, cancel) = modal.inner;
-        if confirm {
+        let cancel = cancel || modal.should_close();
+        let confirm = confirm
+            || modal.is_top_modal
+                && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
+        if confirm && !cancel {
             let patch = if options == RuleOptions::Advanced {
                 json!({"usesWizard":false})
             } else {
@@ -1814,7 +1817,7 @@ impl EditorApp {
                 p.update_auto_rule_group(layer, gid, &patch)
             });
         }
-        if confirm || cancel || modal.should_close() {
+        if confirm || cancel {
             ctx.data_mut(|data| data.remove::<RuleOptionsState>(id));
         }
     }
@@ -1866,6 +1869,97 @@ mod tests {
             let confirm = label("Confirm");
             let cancel = label("Cancel");
             assert!(confirm.x < cancel.x && (confirm.y - cancel.y).abs() < 2.);
+        }
+    }
+
+    #[test]
+    fn modulo_edits_keep_the_rule_anchor_until_dismissal() {
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        let mut project = Project::new();
+        let layer = project.add_layer("Ground", "IntGrid", 16).unwrap();
+        let group = project.add_auto_rule_group(layer, "Terrain").unwrap();
+        let rule = project.add_auto_rule(layer, group, 1).unwrap();
+        let mut app = EditorApp::empty();
+        app.set_project(project);
+        let anchor = Rect::from_min_size(egui::pos2(300., 120.), egui::vec2(40., 24.));
+        app.set_anchored_rule_options(&ctx, layer, group, rule, RuleOptions::Modulo, Some(anchor));
+        let mut draw = |events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280., 900.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.rule_options_dialog(ctx),
+            )
+        };
+        let field = |out: &egui::FullOutput| {
+            out.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "X modulo" => Some(t.pos),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        draw(vec![]);
+        let before = field(&draw(vec![]));
+        assert!(before.x >= anchor.left());
+        draw(vec![key(egui::Key::ArrowUp)]);
+        assert_eq!(field(&draw(vec![])), before);
+        draw(vec![key(egui::Key::Escape)]);
+        assert!(
+            ctx.data(|d| d.get_temp::<Rect>(rule_options_anchor_id()))
+                .is_none()
+        );
+        assert_eq!(
+            app.project
+                .as_ref()
+                .unwrap()
+                .copy_auto_rule(layer, group, Some(rule))
+                .unwrap()
+                .value["xModulo"],
+            2
+        );
+    }
+
+    #[test]
+    fn modulo_fields_explain_both_axes_and_offsets_on_hover() {
+        for (index, expected) in ["columns", "rows", "Horizontal", "Vertical"]
+            .into_iter()
+            .enumerate()
+        {
+            let ctx = egui::Context::default();
+            theme::configure(&ctx);
+            ctx.style_mut(|style| style.interaction.tooltip_delay = 0.);
+            for y in [14., 40.] {
+                let mut view = egui::FullOutput::default();
+                for _ in 0..5 {
+                    view = ctx.run(
+                        egui::RawInput {
+                            events: vec![egui::Event::PointerMoved(egui::pos2(20., y))],
+                            ..Default::default()
+                        },
+                        |ctx| {
+                            egui::CentralPanel::default().show(ctx, |ui| {
+                                modulo_field(ui, index, "Offset", 1, false);
+                            });
+                        },
+                    );
+                }
+                assert!(view.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains(expected))), "missing {expected} at {y}");
+            }
         }
     }
 

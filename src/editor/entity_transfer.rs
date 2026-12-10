@@ -40,7 +40,7 @@ impl EditorApp {
             .unwrap_or_default();
         let mut close = false;
         let mut apply = false;
-        project_dialogs::show_dialog(
+        let modal = project_dialogs::show_dialog(
             ctx,
             id,
             "Batch move existing entity instances",
@@ -185,7 +185,7 @@ impl EditorApp {
             state.result = Some(count);
             self.entity_index = None;
         }
-        if close {
+        if close || modal.should_close() {
             ctx.data_mut(|d| d.remove::<TransferDialog>(id));
         } else {
             ctx.data_mut(|d| d.insert_temp(id, state));

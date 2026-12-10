@@ -1058,7 +1058,7 @@ impl EditorApp {
         };
         let ctx = &response.ctx;
         let screen = ctx.content_rect();
-        let height = if auto { 118. } else { 79. };
+        let height = if auto { 157. } else { 118. };
         let y = if anchor.y >= screen.top() + screen.height() * 0.7 {
             anchor.y - 10. - height
         } else {
@@ -1093,27 +1093,38 @@ impl EditorApp {
                     }),
             )
             .show(ctx, |ui| {
+                #[derive(Clone, Copy, PartialEq)]
+                enum Action {
+                    Visibility,
+                    Instance,
+                    Open(Panel),
+                }
                 let actions = [
                     (
                         "Toggle visibility",
                         egui::include_image!("../../assets/icons/visible.png"),
-                        None,
+                        Action::Visibility,
                     ),
                     (
                         "Edit rules",
                         egui::include_image!("../../assets/icons/rule.svg"),
-                        Some(Panel::Rules),
+                        Action::Open(Panel::Rules),
                     ),
                     (
                         "Edit layer settings",
                         egui::include_image!("../../assets/icons/edit.svg"),
-                        Some(Panel::Layers),
+                        Action::Open(Panel::Layers),
+                    ),
+                    (
+                        "Current level instance",
+                        egui::include_image!("../../assets/icons/settings.svg"),
+                        Action::Instance,
                     ),
                 ];
                 let font = FontId::proportional(13.333);
                 let rows = actions
                     .into_iter()
-                    .filter(|(_, _, panel)| auto || *panel != Some(Panel::Rules))
+                    .filter(|(_, _, panel)| auto || *panel != Action::Open(Panel::Rules))
                     .map(|(text, icon, panel)| {
                         let text = locale::tr(ui, text).to_uppercase();
                         let caption =
@@ -1157,16 +1168,22 @@ impl EditorApp {
                     let label = left + egui::vec2(30., 11. - caption.size().y * 0.5);
                     painter.galley_with_override_text_color(label, caption, color);
                     if item.clicked() {
-                        if let Some(panel) = panel {
-                            self.switch_layer(index);
-                            self.definition_uid = Some(uid);
-                            self.show_panel(Some(panel));
-                        } else if let Some(key) = self.selected {
-                            self.toggle_layer_visibility(
-                                key,
-                                index,
-                                ui.input(|i| i.modifiers.shift),
-                            );
+                        match panel {
+                            Action::Open(panel) => {
+                                self.switch_layer(index);
+                                self.definition_uid = Some(uid);
+                                self.show_panel(Some(panel));
+                            }
+                            Action::Instance => self.open_layer_instance(index),
+                            Action::Visibility => {
+                                if let Some(key) = self.selected {
+                                    self.toggle_layer_visibility(
+                                        key,
+                                        index,
+                                        ui.input(|i| i.modifiers.shift),
+                                    );
+                                }
+                            }
                         }
                         self.layer_context_menu = None;
                         ui.ctx().request_repaint();

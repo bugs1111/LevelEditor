@@ -169,7 +169,7 @@ impl EditorApp {
         let mut remove = None;
         let mut value_move = None;
         let mut group_move = None;
-        layer_row(ui, "Grid values", |ui| {
+        let grid = |ui: &mut egui::Ui| {
             ui.vertical(|ui| {
                 egui::Frame::new().fill(theme::DARK).inner_margin(10).corner_radius(3).show(ui, |ui| {
                     let width = ui.available_width();
@@ -196,7 +196,7 @@ impl EditorApp {
                                 .map(theme::color)
                                 .map_or(theme::MEDIUM, |color| theme::DARK.lerp_to_gamma(color, 0.7));
                             let frame = egui::Frame::new().fill(fill).corner_radius(2)
-                                .inner_margin(egui::Margin { left: if has_groups { 32 } else { 8 }, right: 2, top: 8, bottom: 8 })
+                                .inner_margin(egui::Margin { left: if index.is_some() { 32 } else { 8 }, right: 2, top: 8, bottom: 8 })
                                 .show(ui, |ui| {
                                     let width = ui.available_width();
                                     ui.set_width(width);
@@ -237,9 +237,15 @@ impl EditorApp {
                                     }
                                     for (slot, index) in indices.into_iter().enumerate() {
                                         let value = values[index]["value"].as_i64().unwrap_or(0);
+                                        let highlight = ui.painter().add(egui::Shape::Noop);
                                         let row = ui.push_id(("intgrid-value", value), |ui| {
                                             ui.horizontal(|ui| self.int_grid_value_row(ui, &mut values[index], layer, value, selected_atlas, state))
                                         }).inner;
+                                        if row.response.contains_pointer() {
+                                            let rect = row.response.rect;
+                                            ui.painter().set(highlight, egui::Shape::rect_filled(rect, 0., theme::LIGHT));
+                                            ui.painter().rect_stroke(rect, 0., Stroke::new(1_f32, theme::GROUP_BAR), StrokeKind::Outside);
+                                        }
                                         let (name, delete) = row.inner;
                                         if let Some(anchor) = delete {
                                             remove = Some(IntGridRemoval::Value(value, anchor));
@@ -264,7 +270,8 @@ impl EditorApp {
                                 });
                             if index.is_some() {
                                 let rect = frame.response.rect;
-                                ui.painter().rect_filled(Rect::from_min_size(rect.min, egui::vec2(3., rect.height())), 0., Color32::from_rgb(117, 128, 158));
+                                let edge = if frame.response.contains_pointer() { Color32::WHITE } else { theme::GROUP_BAR };
+                                ui.painter().rect_filled(Rect::from_min_size(rect.min, egui::vec2(3., rect.height())), 0., edge);
                             }
                             frame.response
                         }).inner;
@@ -282,7 +289,14 @@ impl EditorApp {
                     }
                 });
             });
-        });
+        };
+        source_controls::form_grid_row(
+            ui,
+            "Grid values",
+            "Grid values",
+            egui::vec2(150., 30.),
+            grid,
+        );
         let regrouped = value_move
             .is_some_and(|(value, group, slot)| move_value(&mut values, value, group, slot));
         if let Some((from, to)) = group_move

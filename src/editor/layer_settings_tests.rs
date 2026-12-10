@@ -27,6 +27,7 @@ fn frame(app: &mut EditorApp, ctx: &egui::Context, events: Vec<egui::Event>) -> 
             egui::CentralPanel::default().show(ctx, |ui| {
                 app.properties(ui, Panel::Layers);
             });
+            app.show_layer_dialog(ctx);
         },
     )
 }
@@ -371,6 +372,7 @@ fn rules_open_as_a_compact_panel_with_the_current_layer_and_render_toggle() {
                 ..Default::default()
             },
             |ctx| {
+                app.shortcuts(ctx);
                 assert!(app.source_panel(ctx, Panel::Rules));
             },
         )
@@ -399,6 +401,21 @@ fn rules_open_as_a_compact_panel_with_the_current_layer_and_render_toggle() {
         );
     }
     assert!(!app.render_auto);
+    let shortcut = |pressed| egui::Event::Key {
+        key: egui::Key::R,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::SHIFT,
+    };
+    let edit = egui::Id::new("rule-name-edit");
+    ctx.memory_mut(|m| m.request_focus(edit));
+    run(&mut app, vec![shortcut(true), shortcut(false)]);
+    assert!(!app.render_auto, "typing must not toggle the canvas");
+    ctx.memory_mut(|m| m.surrender_focus(edit));
+    run(&mut app, vec![shortcut(true), shortcut(false)]);
+    assert!(app.render_auto, "Shift+R must work inside the rules panel");
+    assert_eq!(app.panel, Some(Panel::Rules));
     assert_eq!(app.project.as_ref().unwrap().json, before);
 }
 
@@ -423,7 +440,8 @@ fn intgrid_palette_and_auto_tiles_share_the_same_section() {
     let out = frame(&mut app, &ctx, vec![]);
     let section = label(&out, "INTGRID SETTINGS");
     assert!(section.top() < label(&out, "Values interface icons").top());
-    assert!(label(&out, "Grid values").top() < label(&out, "Terrain").top());
+    assert!(label(&out, "Grid values").bottom() < label(&out, "Ungrouped").top());
+    assert!(label(&out, "Ungrouped").left() < label(&out, "Terrain").left());
     assert!(label(&out, "Terrain").top() < label(&out, "Auto-layer tileset").top());
     assert!(labels(&out, "AUTOLAYER SETTINGS").is_empty());
     let before = app.project.as_ref().unwrap().json.clone();
@@ -621,6 +639,9 @@ fn source_layer_groups_and_type_options_do_not_mutate_on_open() {
         frame(&mut app, &ctx, vec![]);
         let out = frame(&mut app, &ctx, vec![]);
         assert!(label(&out, "GENERAL LAYER SETTINGS").top() < label(&out, "DISPLAY OPTIONS").top());
+        for title in ["Existing tile references", "Current level instance"] {
+            assert!(labels(&out, title).is_empty(), "{kind} exposes {title}");
+        }
         label(&out, "Color in layers list");
         label(&out, "UI tags");
         label(&out, "Show in world view");
@@ -753,6 +774,15 @@ fn source_layer_numeric_arrow_keys_commit_one_step_without_blurring() {
 
 #[test]
 fn source_layer_opacity_drag_previews_and_commits_once_on_release() {
+    check_opacity_drag(25., "47", 0.47);
+}
+
+#[test]
+fn opacity_drag_commits_the_preview_at_the_drag_threshold() {
+    check_opacity_drag(3., "38", 0.38);
+}
+
+fn check_opacity_drag(distance: f32, preview: &str, expected: f64) {
     let (mut app, ctx, uid) = editor("Tiles");
     frame(&mut app, &ctx, vec![]);
     let out = frame(&mut app, &ctx, vec![]);
@@ -768,9 +798,9 @@ fn source_layer_opacity_drag_previews_and_commits_once_on_release() {
         &ctx,
         vec![egui::Event::PointerMoved(start), pointer(start, true)],
     );
-    let end = start + egui::vec2(25., 0.);
+    let end = start + egui::vec2(distance, 0.);
     let dragging = frame(&mut app, &ctx, vec![egui::Event::PointerMoved(end)]);
-    label(&dragging, "47");
+    label(&dragging, preview);
     fn has_glow(shape: &egui::Shape) -> bool {
         match shape {
             egui::Shape::Rect(rect) => {
@@ -783,7 +813,7 @@ fn source_layer_opacity_drag_previews_and_commits_once_on_release() {
     assert!(dragging.shapes.iter().any(|shape| has_glow(&shape.shape)));
     assert_eq!(layer(&app, uid)["displayOpacity"], 0.37);
     frame(&mut app, &ctx, vec![pointer(end, false)]);
-    assert_eq!(layer(&app, uid)["displayOpacity"], 0.47);
+    assert_eq!(layer(&app, uid)["displayOpacity"], expected);
     assert!(app.history.undo(app.project.as_mut().unwrap()));
     assert_eq!(layer(&app, uid)["displayOpacity"], 0.37);
 }
@@ -1098,4 +1128,60 @@ fn layer_color_rows_use_source_swatches_and_reset_independently() {
     assert!(layer(&app, uid)["uiColor"].is_null());
     assert!(app.history.undo(app.project.as_mut().unwrap()));
     assert_eq!(layer(&app, uid)["uiColor"], "#B47055");
+}
+
+#[test]
+fn tileset_properties_keep_remapping_out_of_the_static_form() {
+    let (mut app, ctx, _) = editor("Tiles");
+    let atlas = app
+        .project
+        .as_mut()
+        .unwrap()
+        .add_tileset(Path::new("Atlas.png"), 16, 32, 32)
+        .unwrap();
+    app.definition_uid = Some(atlas);
+    let out = ctx.run(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000., 2400.),
+            )),
+            ..Default::default()
+        },
+        |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                app.properties(ui, Panel::Tilesets);
+            });
+        },
+    );
+    assert!(labels(&out, "Existing tile references").is_empty());
+}
+
+#[test]
+fn switching_layer_atlas_defers_remapping_until_confirm_and_supports_undo() {
+    let (mut app, ctx, uid) = editor("Tiles");
+    let p = app.project.as_mut().unwrap();
+    let first = p.add_tileset(Path::new("First.png"), 16, 32, 32).unwrap();
+    let second = p.add_tileset(Path::new("Second.png"), 16, 32, 32).unwrap();
+    p.assign_tileset(uid, first).unwrap();
+    let before = p.json.clone();
+    for button in ["CANCEL", "CONFIRM"] {
+        frame(&mut app, &ctx, vec![]);
+        let out = frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, label(&out, "First").center());
+        let opened = frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, label(&opened, "Second").center());
+        frame(&mut app, &ctx, vec![]);
+        let dialog = frame(&mut app, &ctx, vec![]);
+        label(&dialog, "Keep tile numbers");
+        assert_eq!(app.project.as_ref().unwrap().json, before);
+        click(&mut app, &ctx, label(&dialog, button).center());
+        assert!(app.layer_dialog.is_none());
+        if button == "CANCEL" {
+            assert_eq!(app.project.as_ref().unwrap().json, before);
+        }
+    }
+    assert_eq!(layer(&app, uid)["tilesetDefUid"], second);
+    assert!(app.history.undo(app.project.as_mut().unwrap()));
+    assert_eq!(app.project.as_ref().unwrap().json, before);
 }

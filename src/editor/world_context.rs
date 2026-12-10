@@ -7,7 +7,7 @@ pub(super) struct WorldContext {
     menu: Option<WorldMenu>,
     pub(super) picking: bool,
     pointer: Option<[f32; 2]>,
-    no_room: bool,
+    pub(super) no_room: bool,
 }
 impl WorldContext {
     pub(super) fn menu_open(&self) -> bool {
@@ -135,6 +135,7 @@ impl EditorApp {
             || self.command_palette && !covered_by_search
             || self.command_open
             || !self.resource_missing.is_empty()
+            || self.layer_dialog.is_some()
             || !self.atlas_remaps.is_empty()
         {
             self.cancel_world_context();
@@ -222,7 +223,7 @@ impl EditorApp {
         if self.world_context.no_room {
             let mut pick = false;
             let mut cancel = false;
-            project_dialogs::show_dialog(
+            let modal = project_dialogs::show_dialog(
                 ctx,
                 egui::Id::new("world-no-room"),
                 "New level",
@@ -238,10 +239,13 @@ impl EditorApp {
                     });
                 },
             );
-            if pick {
-                self.start_level_spot_picker();
-            } else if cancel {
+            if cancel || modal.should_close() {
                 self.cancel_world_context();
+            } else if pick
+                || modal.is_top_modal
+                    && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter))
+            {
+                self.start_level_spot_picker();
             }
             return true;
         }
@@ -1347,6 +1351,38 @@ mod tests {
         assert!(a.create_level_at([0., 0.], true));
         assert_eq!(a.selected.unwrap().world, Some(0));
     }
+    #[test]
+    fn no_room_confirmation_keeps_world_open_and_only_enter_starts_picking() {
+        for key in [Key::Escape, Key::Enter] {
+            let mut app = editor();
+            app.show_panel(Some(Panel::World));
+            app.world_context.no_room = true;
+            let ctx = egui::Context::default();
+            theme::configure(&ctx);
+            let before = app.project.as_ref().unwrap().json.clone();
+            frame(&mut app, &ctx, vec![], egui::Modifiers::NONE);
+            let output = frame(&mut app, &ctx, vec![], egui::Modifiers::NONE);
+            label_center(&output, "Pick another location");
+            frame(
+                &mut app,
+                &ctx,
+                vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                egui::Modifiers::NONE,
+            );
+            assert!(!app.world_context.no_room);
+            assert_eq!(app.world_context.picking, key == Key::Enter);
+            assert!(app.world);
+            assert_eq!(app.panel, Some(Panel::World));
+            assert_eq!(app.project.as_ref().unwrap().json, before);
+        }
+    }
+
     #[test]
     fn world_context_menu_uses_source_rows_and_escape_keeps_the_world_view() {
         let mut app = editor();

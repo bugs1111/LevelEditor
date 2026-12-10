@@ -142,7 +142,6 @@ fn reset_layer_color(ui: &mut egui::Ui, patch: &mut Value, key: &str) {
 
 impl EditorApp {
     pub(in super::super) fn layer_tileset_assignment(&mut self, ui: &mut egui::Ui, def: &Value) {
-        let uid = def["uid"].as_i64().unwrap();
         let project = self.project.as_ref().unwrap();
         let tilesets = project.json["defs"]["tilesets"]
             .as_array()
@@ -225,24 +224,34 @@ impl EditorApp {
                 Color32::WHITE,
             );
         }
-        let options = if tilesets.is_empty() {
-            RemapOptions {
-                mode: ldtk_core::TilesetRemap::TileIds,
-                allow_loss: false,
-                clear_overrides: false,
-            }
-        } else {
-            remap_options(ui, ("layer", uid), true, ldtk_core::TilesetRemap::TileIds)
-        };
         if let Some(selected) = selected {
-            self.apply_layer_tileset(def, selected, options);
+            self.request_layer_tileset(def, selected);
         }
         if open_tilesets {
             self.show_panel(Some(Panel::Tilesets));
         }
     }
 
-    fn apply_layer_tileset(&mut self, def: &Value, atlas: TilesetChoice, options: RemapOptions) {
+    pub(in super::super) fn request_layer_tileset(&mut self, def: &Value, atlas: TilesetChoice) {
+        let uid = def["uid"].as_i64().unwrap();
+        let options = RemapOptions::new(ldtk_core::TilesetRemap::TileIds);
+        if def["tilesetDefUid"].is_null() {
+            self.apply_layer_tileset(def, atlas, options);
+        } else {
+            self.layer_dialog = Some(LayerDialog::Assign {
+                uid,
+                atlas,
+                options,
+            });
+        }
+    }
+
+    pub(in super::super) fn apply_layer_tileset(
+        &mut self,
+        def: &Value,
+        atlas: TilesetChoice,
+        options: RemapOptions,
+    ) {
         let uid = def["uid"].as_i64().unwrap();
         let has_auto_rules = matches!(def["type"].as_str(), Some("AutoLayer" | "IntGrid"))
             && def["autoRuleGroups"]
@@ -791,9 +800,8 @@ impl EditorApp {
                 .clicked();
             });
         }
-        let options = remap_options(ui, ("layer", uid), true, ldtk_core::TilesetRemap::TileIds);
         if let Some(atlas) = new_atlas {
-            self.apply_layer_tileset(def, atlas, options);
+            self.request_layer_tileset(def, atlas);
         }
         if changed(&patch) {
             let apply = |p: &mut Project| p.update_layer_properties(uid, &patch);

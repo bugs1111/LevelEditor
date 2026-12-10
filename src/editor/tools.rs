@@ -1270,6 +1270,7 @@ impl EditorApp {
             || ui_fields::enum_picker::is_open(ctx)
             || self.command_open
             || !self.resource_missing.is_empty()
+            || self.layer_dialog.is_some()
             || !self.atlas_remaps.is_empty()
             || self.crash.is_some()
             || self.clicktrap

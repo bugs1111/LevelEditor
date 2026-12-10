@@ -292,7 +292,7 @@ pub(in crate::app) fn number_input_sized(
         {
             edit = edit.hint_text(value.to_string());
         }
-        let response = ui.add_sized([width, 33.], edit);
+        let response = input_help(ui.add_sized([width, 33.], edit), key);
         if slider
             && response.enabled()
             && response.is_pointer_button_down_on()
@@ -345,7 +345,7 @@ pub(in crate::app) fn number_input_sized(
         if !held {
             ui.data_mut(|data| data.remove::<f32>(gesture));
         }
-        if released && distance.abs() > 3. && previewing {
+        if released && previewing {
             immediate = preview;
             ui.memory_mut(|memory| memory.surrender_focus(id));
         } else if !previewing && (response.gained_focus() || slider && response.clicked()) {
@@ -667,11 +667,22 @@ pub(in crate::app) fn form_heading(ui: &mut egui::Ui, name: &str) {
 }
 
 pub(in crate::app) fn form_heading_line(ui: &mut egui::Ui, name: &str) {
-    let response = ui.label(
-        RichText::new(locale::tr(ui, name).to_uppercase())
-            .color(theme::ACCENT)
-            .font(theme::TextRole::SectionTitle.font()),
-    );
+    let title = RichText::new(locale::tr(ui, name).to_uppercase())
+        .color(theme::ACCENT)
+        .font(theme::TextRole::SectionTitle.font());
+    let response = if let Some(help) = HELP["__info__"][name].as_str() {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.;
+            ui.vertical(|ui| {
+                ui.set_width((ui.available_width() - 32.).max(0.));
+                ui.add(egui::Label::new(title).wrap());
+            });
+            help_badge(ui, help, false);
+        })
+        .response
+    } else {
+        ui.label(title)
+    };
     ui.painter().hline(
         ui.max_rect().x_range(),
         response.rect.bottom() + 2.,
@@ -988,6 +999,14 @@ impl<'a> FormCaption<'a> {
     }
 }
 
+pub(in crate::app) fn input_help(response: egui::Response, key: &str) -> egui::Response {
+    if let Some(help) = HELP[key].as_str() {
+        help_tooltip(response, help, false)
+    } else {
+        response
+    }
+}
+
 pub(in crate::app) fn help_tooltip(
     response: egui::Response,
     help: &str,
@@ -1029,6 +1048,7 @@ pub(in crate::app) fn help_tooltip(
     }
     response
 }
+
 fn help_badge(ui: &mut egui::Ui, help: &str, below: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(24., 16.), Sense::hover());
     let hovered = response.hovered();
@@ -1558,7 +1578,7 @@ pub(in crate::app) fn form_select<'a>(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum TilesetChoice {
+pub(in crate::app) enum TilesetChoice {
     Unassigned,
     Existing(i64),
     EmbeddedIcons,
@@ -2286,8 +2306,17 @@ pub(in crate::app) fn add_enabled_button(
 pub(in crate::app) const CHECKBOX_WIDTH: f32 = 24.;
 
 pub(in crate::app) fn checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str) -> egui::Response {
+    checkbox_with_help(ui, value, label, label)
+}
+
+pub(in crate::app) fn checkbox_with_help(
+    ui: &mut egui::Ui,
+    value: &mut bool,
+    label: &str,
+    key: &str,
+) -> egui::Response {
     let response = literal_checkbox(ui, value, locale::tr(ui, label));
-    if let Some(help) = help_text(label, label) {
+    if let Some(help) = help_text(key, label) {
         help_tooltip(response, help, false)
     } else {
         response
@@ -2684,6 +2713,29 @@ mod tests {
             assert!((rect.top() - card.top()) >= 11.);
             assert!((card.bottom() - rect.bottom()) >= 11.);
         }
+    }
+
+    #[test]
+    fn identifier_help_reserves_file_naming_for_levels() {
+        for label in [
+            "Identifier",
+            "Enum identifier",
+            "Field identifier",
+            "Level identifier",
+        ] {
+            let info = property_label_help(label, Some("identifier")).0.unwrap();
+            assert_eq!(
+                info.contains("level file name"),
+                label == "Level identifier",
+                "{label}"
+            );
+        }
+    }
+
+    #[test]
+    fn guide_grid_color_has_its_own_help_badge() {
+        let (info, _) = property_label_help("Guide grid color", Some("Guide grid color"));
+        assert!(info.unwrap().contains("background color"));
     }
 
     #[test]

@@ -1204,6 +1204,48 @@ mod tests {
     }
 
     #[test]
+    fn command_result_escape_and_backdrop_only_close_after_exit() {
+        for keyboard in [true, false] {
+            let mut app = EditorApp::empty();
+            let ctx = egui::Context::default();
+            theme::configure(&ctx);
+            let (sender, receiver) = std::sync::mpsc::channel();
+            app.command_result = Some(receiver);
+            app.command_open = true;
+            let dismiss = |app: &mut EditorApp| {
+                if keyboard {
+                    frame(
+                        app,
+                        &ctx,
+                        [true, false]
+                            .map(|pressed| egui::Event::Key {
+                                key: egui::Key::Escape,
+                                physical_key: None,
+                                pressed,
+                                repeat: false,
+                                modifiers: Default::default(),
+                            })
+                            .to_vec(),
+                    );
+                } else {
+                    click(app, &ctx, egui::pos2(20., 100.));
+                }
+            };
+            frame(&mut app, &ctx, vec![]);
+            frame(&mut app, &ctx, vec![]);
+            dismiss(&mut app);
+            assert!(app.command_open && !app.command_cancelled);
+            sender
+                .send(command_tools::CommandEvent::Done(Some(7)))
+                .unwrap();
+            frame(&mut app, &ctx, vec![]);
+            assert!(app.command_open && app.command_result.is_none());
+            dismiss(&mut app);
+            assert!(!app.command_open, "keyboard={keyboard}");
+        }
+    }
+
+    #[test]
     fn chinese_command_runner_keeps_process_output_verbatim() {
         let mut app = EditorApp::empty();
         app.settings.value["language"] = json!("zh-CN");
@@ -1773,6 +1815,30 @@ mod tests {
         click(&mut app, &ctx, eye);
         assert!(app.layer_visible(key, 1));
         assert_eq!(app.layer, 0);
+
+        let menu = open_menu(&mut app, lower);
+        click(
+            &mut app,
+            &ctx,
+            label(&menu, "CURRENT LEVEL INSTANCE").center(),
+        );
+        let modal = frame(&mut app, &ctx, vec![]);
+        label(&modal, "Random seed");
+        assert_eq!(app.layer, 0);
+        frame(
+            &mut app,
+            &ctx,
+            vec![egui::Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+        );
+        assert!(app.layer_dialog.is_none());
+        assert!(app.layer_visible(key, 1));
+        frame(&mut app, &ctx, vec![]);
 
         let menu = open_menu(&mut app, lower);
         click(&mut app, &ctx, label(&menu, "EDIT LAYER SETTINGS").center());
