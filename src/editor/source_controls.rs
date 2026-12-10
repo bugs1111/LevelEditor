@@ -2132,6 +2132,35 @@ pub(in crate::app) fn add_sized_button(
     response
 }
 
+pub(in crate::app) const FORM_ICON_SIZE: f32 = 30.;
+
+pub(in crate::app) fn form_icon_button(
+    ui: &mut egui::Ui,
+    icon: egui::ImageSource<'static>,
+    label: &str,
+    enabled: bool,
+) -> egui::Response {
+    let image = egui::Image::new(icon).fit_to_exact_size(Vec2::splat(16.));
+    let response = ui
+        .scope(|ui| {
+            ui.spacing_mut().button_padding = egui::vec2(4., 2.);
+            add_enabled_button(
+                ui,
+                enabled,
+                egui::Button::image(image).min_size(Vec2::splat(FORM_ICON_SIZE)),
+            )
+        })
+        .inner;
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            response.enabled(),
+            locale::tr(ui, label),
+        )
+    });
+    response
+}
+
 pub(in crate::app) fn copy_iid_button(ui: &mut egui::Ui, iid: &str, help: &str, size: Vec2) {
     let icon = egui::Image::new(egui::include_image!("../../assets/icons/copy.svg"))
         .fit_to_exact_size(Vec2::splat(20.));

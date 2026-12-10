@@ -2,7 +2,8 @@
 use super::*;
 use crate::app::chrome::ActionTooltip as _;
 use source_controls::{
-    FormSelectAppearance, form_heading as heading, form_row as row, form_select,
+    FORM_ICON_SIZE, FormSelectAppearance, form_heading as heading, form_icon_button,
+    form_row as row, form_select,
 };
 
 const SCALES: [f64; 18] = [
@@ -328,17 +329,13 @@ impl EditorApp {
                 });
                 row(ui,"Log file","Log file",right_width, |ui| {
                     if let Some(path) = app_log::path(self.settings.path.as_deref()) {
-                        let path_width = (ui.available_width()-76.).max(40.);
+                        let path_width = (ui.available_width()-2.*(FORM_ICON_SIZE+ui.spacing().item_spacing.x)).max(40.);
                         let mut display = path.display().to_string();
                         ui.add_sized([path_width,30.], source_controls::form_text_box(&mut display).interactive(false));
                         text_editor::log_editor(ui,&path);
-                        ui.scope(|ui| {
-                            ui.spacing_mut().button_padding = egui::vec2(4.,2.);
-                            if source_controls::add_sized_button(ui,[30.,30.],egui::Button::image(
-                                egui::Image::new(egui::include_image!("../../assets/icons/locate.svg")).fit_to_exact_size(Vec2::splat(16.))))
-                                .action_tooltip(locale::tr(ui, "Locate log file")).clicked()
-                                && let Err(error)=home_files::locate(&path,true) { self.status=error.to_string(); self.status_error=true; }
-                        });
+                        if form_icon_button(ui, egui::include_image!("../../assets/icons/locate.svg"), "Locate log file", true)
+                            .action_tooltip(locale::tr(ui, "Locate log file")).clicked()
+                            && let Err(error)=home_files::locate(&path,true) { self.status=error.to_string(); self.status_error=true; }
                     } else { ui.label(locale::tr(ui, "No log file in this session")); }
                 });
                 row(ui,"AI assistant (MCP)",(!MAC_APP_STORE).then_some("mcp"),right_width, |ui| self.mcp_settings(ui, &mut patch));
@@ -430,15 +427,9 @@ impl EditorApp {
                     _ => ("Start failed", theme::ACCENT),
                 };
                 ui.colored_label(color, locale::tr(ui, status));
-            });
-            ui.horizontal_wrapped(|ui| {
-                if source_controls::button(ui, "Copy MCP configuration")
-                    .action_tooltip(locale::tr(ui, "Paste this configuration into your AI client once. It follows the project open in Level Editor."))
-                    .clicked()
-                {
-                    self.copy_mcp_configuration(ui.ctx());
-                }
-                if source_controls::add_enabled_button(ui, enabled, egui::Button::new(locale::tr(ui, "Restart")))
+                let actions_width = 2. * FORM_ICON_SIZE + ui.spacing().item_spacing.x;
+                ui.add_space((ui.available_width() - actions_width).max(0.));
+                if form_icon_button(ui, egui::include_image!("../../assets/icons/refresh.svg"), "Restart", enabled)
                     .action_tooltip(locale::tr(ui, "Restart the local MCP server. Connected clients must reconnect. Save their changes first."))
                     .disabled_action_tooltip(locale::tr(ui, "Enable the MCP server first."))
                     .clicked()
@@ -450,6 +441,12 @@ impl EditorApp {
                         self.status_error = false;
                         self.notify_quick(locale::tr(ui, "MCP server restarted.").into());
                     }
+                }
+                if form_icon_button(ui, egui::include_image!("../../assets/icons/copy.svg"), "Copy MCP configuration", true)
+                    .action_tooltip(locale::tr(ui, "Paste this configuration into your AI client once. It follows the project open in Level Editor."))
+                    .clicked()
+                {
+                    self.copy_mcp_configuration(ui.ctx());
                 }
             });
             if let Some(Err(error)) = &self.mcp_server {
@@ -547,6 +544,33 @@ mod tests {
     fn checkbox_pos(output: &egui::FullOutput, name: &str) -> egui::Pos2 {
         badge_pos(output, name) + egui::vec2(32., 0.)
     }
+
+    #[cfg(not(all(target_os = "macos", feature = "mac-app-store")))]
+    fn mcp_icons(output: &egui::FullOutput, ctx: &egui::Context, status: &str) -> [egui::Pos2; 2] {
+        let manager = ctx.tex_manager();
+        let textures = manager.read();
+        let status = label(output, status);
+        let icons = ["/refresh.svg", "/copy.svg"].map(|suffix| {
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| {
+                    let egui::Shape::Rect(rect) = &shape.shape else {
+                        return None;
+                    };
+                    let pos = rect.rect.center();
+                    ((pos.y - status.y).abs() < 2.
+                        && textures
+                            .meta(rect.fill_texture_id())?
+                            .name
+                            .ends_with(suffix))
+                    .then_some(pos)
+                })
+                .unwrap_or_else(|| panic!("missing {suffix} beside MCP status"))
+        });
+        assert!(status.x < icons[0].x && icons[0].x < icons[1].x);
+        icons
+    }
     fn badge_pos(output: &egui::FullOutput, name: &str) -> egui::Pos2 {
         let label = label(output, name);
         output
@@ -613,7 +637,7 @@ mod tests {
         let (mut app, ctx) = setup();
         app.project = None;
         let output = frame(&mut app, &ctx, vec![]);
-        let pos = label(&output, "Copy MCP configuration");
+        let [_, pos] = mcp_icons(&output, &ctx, "Stopped");
         let button = |pressed| egui::Event::PointerButton {
             pos,
             button: egui::PointerButton::Primary,
@@ -665,8 +689,8 @@ mod tests {
             frame(&mut app, &ctx, vec![]);
         }
         let output = frame(&mut app, &ctx, vec![]);
-        label(&output, "Running");
-        click(&mut app, &ctx, label(&output, "Restart"));
+        let [restart, _] = mcp_icons(&output, &ctx, "Running");
+        click(&mut app, &ctx, restart);
         let output = frame(&mut app, &ctx, vec![]);
         label(&output, "Running");
         assert_eq!(app.status, "MCP server restarted.");

@@ -629,21 +629,14 @@ pub(super) fn external_file_editor(ui: &mut egui::Ui, path: &Path, clicked: bool
 
 pub(super) fn log_editor(ui: &mut egui::Ui, path: &Path) {
     let owner = ui.make_persistent_id("app-log-viewer");
-    let clicked = ui
-        .scope(|ui| {
-            ui.spacing_mut().button_padding = egui::vec2(4., 2.);
-            panels::source_controls::add_sized_button(
-                ui,
-                [30., 30.],
-                egui::Button::image(
-                    egui::Image::new(egui::include_image!("../../assets/icons/edit.svg"))
-                        .fit_to_exact_size(Vec2::splat(16.)),
-                ),
-            )
-            .action_tooltip(locale::tr(ui, "View logs"))
-            .clicked()
-        })
-        .inner;
+    let clicked = panels::source_controls::form_icon_button(
+        ui,
+        egui::include_image!("../../assets/icons/edit.svg"),
+        "View logs",
+        true,
+    )
+    .action_tooltip(locale::tr(ui, "View logs"))
+    .clicked();
     if clicked {
         app_log::flush();
         let contents = std::fs::read_to_string(path).unwrap_or_default();
