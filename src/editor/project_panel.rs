@@ -452,24 +452,14 @@ impl EditorApp {
                     }
                 }
                 if custom.is_some()
-                    && ui
-                        .scope(|ui| {
-                            ui.spacing_mut().button_padding.x = 2.;
-                            source_controls::add_sized_button(
-                                ui,
-                                [reset_width, 33.],
-                                egui::Button::image(
-                                    egui::Image::new(egui::include_image!(
-                                        "../../assets/icons/reset.svg"
-                                    ))
-                                    .fit_to_exact_size(Vec2::splat(16.)),
-                                )
-                                .fill(theme::LIGHT),
-                            )
-                        })
-                        .inner
-                        .action_tooltip(locale::tr(ui, "Reset destination folder to default"))
-                        .clicked()
+                    && source_controls::icon_button(
+                        ui,
+                        egui::include_image!("../../assets/icons/reset.svg"),
+                        "Reset destination folder to default",
+                        [reset_width, 33.],
+                        theme::LIGHT,
+                    )
+                    .clicked()
                 {
                     patch["backupRelPath"] = Value::Null;
                 }

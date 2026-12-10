@@ -28,22 +28,6 @@ const BACKGROUND_POSITIONS: [(&str, &str); 5] = [
     ("Repeat", "Repeat"),
 ];
 
-fn icon_button(
-    ui: &mut egui::Ui,
-    image: impl Into<egui::Image<'static>>,
-    help: &str,
-    fill: Color32,
-    size: Vec2,
-) -> egui::Response {
-    let button =
-        egui::Button::image(image.into().fit_to_exact_size(egui::vec2(16., 16.))).fill(fill);
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding = egui::vec2(4., 2.);
-        source_controls::add_sized_button(ui, size, button).action_tooltip(locale::tr(ui, help))
-    })
-    .inner
-}
-
 fn depth_arrow(
     ui: &mut egui::Ui,
     icon: egui::ImageSource<'static>,
@@ -56,12 +40,12 @@ fn depth_arrow(
         (theme::DARK, Color32::from_white_alpha(77))
     };
     ui.add_enabled_ui(enabled, |ui| {
-        icon_button(
+        source_controls::icon_button(
             ui,
             egui::Image::new(icon).tint(tint),
             help,
+            [45., 20.],
             fill,
-            egui::vec2(45., 20.),
         )
     })
     .inner

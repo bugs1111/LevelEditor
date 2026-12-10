@@ -2140,23 +2140,49 @@ pub(in crate::app) fn form_icon_button(
     label: &str,
     enabled: bool,
 ) -> egui::Response {
-    let image = egui::Image::new(icon).fit_to_exact_size(Vec2::splat(16.));
+    sized_icon_button(
+        ui,
+        icon.into(),
+        locale::tr(ui, label),
+        Vec2::splat(FORM_ICON_SIZE),
+        None,
+        enabled,
+    )
+}
+
+pub(in crate::app) fn icon_button(
+    ui: &mut egui::Ui,
+    icon: impl Into<egui::Image<'static>>,
+    label: &str,
+    size: impl Into<Vec2>,
+    fill: Color32,
+) -> egui::Response {
+    let label = locale::tr(ui, label);
+    sized_icon_button(ui, icon.into(), label, size.into(), Some(fill), true).action_tooltip(label)
+}
+
+fn sized_icon_button(
+    ui: &mut egui::Ui,
+    icon: egui::Image<'static>,
+    label: &str,
+    size: Vec2,
+    fill: Option<Color32>,
+    enabled: bool,
+) -> egui::Response {
     let response = ui
-        .scope(|ui| {
-            ui.spacing_mut().button_padding = egui::vec2(4., 2.);
-            add_enabled_button(
-                ui,
-                enabled,
-                egui::Button::image(image).min_size(Vec2::splat(FORM_ICON_SIZE)),
-            )
+        .add_enabled_ui(enabled, |ui| {
+            ui.spacing_mut().button_padding = egui::vec2(3., 2.);
+            // Button::image caps the icon at the surrounding text's font size.
+            let mut button =
+                egui::Button::new(icon.fit_to_exact_size(Vec2::splat(16.))).corner_radius(2.);
+            if let Some(fill) = fill {
+                button = button.fill(fill);
+            }
+            add_sized_button(ui, size, button)
         })
         .inner;
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::WidgetType::Button,
-            response.enabled(),
-            locale::tr(ui, label),
-        )
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label)
     });
     response
 }
@@ -2327,6 +2353,39 @@ pub(in crate::app) fn paint_checkmark(painter: &egui::Painter, rect: Rect, ink: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_icons_stay_centered_at_the_same_size_in_small_text_rows() {
+        let ctx = egui::Context::default();
+        theme::configure(&ctx);
+        let mut buttons = Vec::new();
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            buttons.clear();
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.style_mut().override_font_id = Some(FontId::proportional(10.));
+                ui.horizontal(|ui| {
+                    let icon = egui::include_image!("../../assets/icons/refresh.svg");
+                    let restart = form_icon_button(ui, icon.clone(), "Restart", false);
+                    let reload =
+                        icon_button(ui, icon, "Manually reload file", [23., 24.], theme::MEDIUM);
+                    assert!(!restart.enabled() && reload.enabled());
+                    assert_eq!(restart.rect.size(), Vec2::splat(30.));
+                    assert_eq!(reload.rect.size(), egui::vec2(23., 24.));
+                    buttons.extend([restart.rect, reload.rect]);
+                });
+            });
+        });
+        for button in buttons {
+            assert!(
+                output.shapes.iter().any(|shape| matches!(&shape.shape,
+                    egui::Shape::Rect(rect) if rect.fill_texture_id() != egui::TextureId::default()
+                        && rect.rect.size() == Vec2::splat(16.)
+                        && rect.rect.center().distance(button.center()) <= 1.
+                )),
+                "missing centered icon in {button:?}"
+            );
+        }
+    }
 
     fn property_label(ui: &mut egui::Ui, label: &str, key: &str) {
         FormCaption::new(

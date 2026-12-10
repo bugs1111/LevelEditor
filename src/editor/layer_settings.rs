@@ -896,15 +896,13 @@ fn auto_layer_blockers(
                                 )
                             },
                         );
-                        let image =
-                            egui::Image::new(egui::include_image!("../../assets/icons/delete.svg"))
-                                .fit_to_exact_size(Vec2::splat(14.));
-                        if source_controls::add_sized_button(
+                        if source_controls::icon_button(
                             ui,
+                            egui::include_image!("../../assets/icons/delete.svg"),
+                            "Remove blocker",
                             [27., 26.],
-                            egui::Button::image(image).fill(SOURCE_ORANGE),
+                            SOURCE_ORANGE,
                         )
-                        .action_tooltip(locale::tr(ui, "Remove blocker"))
                         .clicked()
                         {
                             remove = Some(blocker);

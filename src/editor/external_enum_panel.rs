@@ -1,6 +1,7 @@
 use super::*;
 use crate::app::chrome::ActionTooltip as _;
 
+const SOURCE_ICON_SIZE: Vec2 = Vec2::new(23., 24.);
 const MISSING_BACKGROUND: Color32 = Color32::from_rgb(0x79, 0x11, 0x05);
 
 #[derive(Clone, Copy, PartialEq)]
@@ -37,27 +38,6 @@ fn file_status(
         .data_mut(|data| data.insert_temp(id, (Instant::now(), checksum.to_owned(), status)));
     ui.ctx().request_repaint_after(INTERVAL);
     status
-}
-
-fn source_icon(
-    ui: &mut egui::Ui,
-    image: egui::ImageSource<'static>,
-    caption: &str,
-    fill: Color32,
-) -> bool {
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding = egui::vec2(3., 3.);
-        source_controls::add_sized_button(
-            ui,
-            [23., 24.],
-            egui::Button::image(egui::Image::new(image).fit_to_exact_size(Vec2::splat(15.)))
-                .fill(fill)
-                .corner_radius(2.),
-        )
-    })
-    .inner
-    .action_tooltip(locale::tr(ui, caption))
-    .clicked()
 }
 
 impl EditorApp {
@@ -99,11 +79,13 @@ impl EditorApp {
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 1.;
+                                let button_count = if missing { 2. } else { 3. };
                                 let row_width = (ui.available_width()
-                                    - if missing { 48. } else { 72. })
-                                .max(12.);
+                                    - button_count
+                                        * (SOURCE_ICON_SIZE.x + ui.spacing().item_spacing.x))
+                                    .max(12.);
                                 let (name_rect, name_response) = ui.allocate_exact_size(
-                                    egui::vec2(row_width, 24.),
+                                    egui::vec2(row_width, SOURCE_ICON_SIZE.y),
                                     if filtering {
                                         Sense::hover()
                                     } else {
@@ -138,12 +120,15 @@ impl EditorApp {
                                 ) {
                                     name_response.clone().detail_tooltip(source);
                                 }
-                                if source_icon(
+                                if source_controls::icon_button(
                                     ui,
                                     egui::include_image!("../../assets/icons/refresh.svg"),
                                     "Reload and synchronize Enums",
+                                    SOURCE_ICON_SIZE,
                                     theme::MEDIUM,
-                                ) {
+                                )
+                                .clicked()
+                                {
                                     if missing {
                                         self.retry_resource(ui.ctx(), &path);
                                     } else {
@@ -151,21 +136,26 @@ impl EditorApp {
                                     }
                                 }
                                 if !missing
-                                    && source_icon(
+                                    && source_controls::icon_button(
                                         ui,
                                         egui::include_image!("../../assets/icons/locate.svg"),
                                         "Locate file",
+                                        SOURCE_ICON_SIZE,
                                         theme::MEDIUM,
                                     )
+                                    .clicked()
                                 {
                                     self.locate_project_path(path.clone(), true);
                                 }
-                                if source_icon(
+                                if source_controls::icon_button(
                                     ui,
                                     egui::include_image!("../../assets/icons/delete.svg"),
                                     "Remove this external Enum source",
+                                    SOURCE_ICON_SIZE,
                                     Color32::from_rgb(113, 20, 5),
-                                ) {
+                                )
+                                .clicked()
+                                {
                                     self.pending_enum_removal = Some(source.to_owned());
                                 }
                             });
@@ -284,7 +274,8 @@ impl EditorApp {
         let source = text(&def, "externalRelPath", "");
         let path = project.make_absolute_file_path(source).ok();
         source_controls::form_row(ui, "Source file", "Source file", 110., |ui| {
-            let width = (ui.available_width() - 28.).max(20.);
+            let width =
+                (ui.available_width() - SOURCE_ICON_SIZE.x - ui.spacing().item_spacing.x).max(20.);
             egui::Frame::new()
                 .stroke(Stroke::new(1_f32, theme::LIGHT))
                 .inner_margin(4)
@@ -297,12 +288,15 @@ impl EditorApp {
                             .color(Color32::WHITE),
                     );
                 });
-            if source_icon(
+            if source_controls::icon_button(
                 ui,
                 egui::include_image!("../../assets/icons/locate.svg"),
                 "Locate file",
+                SOURCE_ICON_SIZE,
                 theme::MEDIUM,
-            ) && let Some(path) = path
+            )
+            .clicked()
+                && let Some(path) = path
             {
                 self.locate_project_path(path, true);
             }

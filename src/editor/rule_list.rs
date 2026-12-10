@@ -81,25 +81,6 @@ fn compact_button(
     .inner
 }
 
-fn rule_icon_button(
-    ui: &mut egui::Ui,
-    image: egui::ImageSource<'static>,
-    size: [f32; 2],
-    fill: Color32,
-) -> egui::Response {
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding = egui::vec2(3., 2.);
-        source_controls::add_sized_button(
-            ui,
-            size,
-            egui::Button::image(egui::Image::new(image).fit_to_exact_size(Vec2::splat(16.)))
-                .fill(fill)
-                .corner_radius(2.),
-        )
-    })
-    .inner
-}
-
 fn rule_selection_outline(ui: &egui::Ui, rect: Rect) {
     let rect = rect.shrink(0.5);
     ui.painter().extend(egui::Shape::dashed_line(
@@ -794,13 +775,13 @@ impl EditorApp {
                             self.begin_rule_wizard(ui.ctx(), view.uid, Some(gid));
                         }
                     } else {
-                        add = rule_icon_button(
+                        add = source_controls::icon_button(
                             ui,
                             egui::include_image!("../../assets/icons/add.svg"),
+                            "Add rule",
                             [27., GROUP_HEIGHT],
                             SOURCE_ORANGE,
                         )
-                        .action_tooltip(locale::tr(ui, "Add rule"))
                         .clicked();
                     }
                     let menu = compact_button(

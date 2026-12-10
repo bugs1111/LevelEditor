@@ -2,7 +2,7 @@
 use super::*;
 use crate::app::chrome::ActionTooltip as _;
 
-const IMAGE_BUTTON_HEIGHT: f32 = 32.;
+const IMAGE_BUTTON_SIZE: Vec2 = Vec2::new(source_controls::FORM_ICON_SIZE, 32.);
 
 fn recall_image(
     button: &egui::Response,
@@ -43,20 +43,6 @@ fn recall_image(
     .map(|(index, _)| images[index].clone())
 }
 
-fn icon_button(
-    ui: &mut egui::Ui,
-    icon: egui::ImageSource<'static>,
-    label: &str,
-    fill: Color32,
-) -> egui::Response {
-    source_controls::add_sized_button(
-        ui,
-        [30., IMAGE_BUTTON_HEIGHT],
-        egui::Button::image(egui::Image::new(icon).fit_to_exact_size(Vec2::splat(16.))).fill(fill),
-    )
-    .action_tooltip(locale::tr(ui, label))
-}
-
 impl EditorApp {
     /// A changed path is returned to the form so it can apply its own document transaction.
     pub(super) fn source_image_picker(
@@ -91,10 +77,11 @@ impl EditorApp {
             ui.spacing_mut().item_spacing.x = 2.;
             ui.spacing_mut().button_padding = egui::vec2(4., 2.);
             if let Some(path) = &current
-                && icon_button(
+                && source_controls::icon_button(
                     ui,
                     egui::include_image!("../../assets/icons/refresh.svg"),
                     "Manually reload file",
+                    IMAGE_BUTTON_SIZE,
                     orange,
                 )
                 .clicked()
@@ -106,15 +93,17 @@ impl EditorApp {
                 Some(_) => locale::tr(ui, "File not found!"),
                 None => locale::tr(ui, "[ No image ]"),
             };
+            let trailing_buttons =
+                2 * usize::from(current.is_some()) + usize::from(!images.is_empty());
             let reserve =
-                if current.is_some() { 64. } else { 0. } + if images.is_empty() { 0. } else { 32. };
+                trailing_buttons as f32 * (IMAGE_BUTTON_SIZE.x + ui.spacing().item_spacing.x);
             let empty = current.is_none();
             let size = egui::vec2(
                 (ui.available_width() - reserve).max(20.),
                 if empty && images.is_empty() {
                     24.
                 } else {
-                    IMAGE_BUTTON_HEIGHT
+                    IMAGE_BUTTON_SIZE.y
                 },
             );
             let pick = ui
@@ -167,10 +156,11 @@ impl EditorApp {
                 }
             }
             if !images.is_empty() {
-                let recall = icon_button(
+                let recall = source_controls::icon_button(
                     ui,
                     egui::include_image!("../../assets/icons/recall.svg"),
                     "Use an existing image",
+                    IMAGE_BUTTON_SIZE,
                     orange,
                 );
                 let project_file = self
@@ -188,19 +178,21 @@ impl EditorApp {
                 }
             }
             if let Some(path) = &current {
-                let remove = icon_button(
+                let remove = source_controls::icon_button(
                     ui,
                     egui::include_image!("../../assets/icons/clear.svg"),
                     "Stop using this image",
+                    IMAGE_BUTTON_SIZE,
                     dark,
                 );
                 if remove.clicked() {
                     ui.ctx().data_mut(|d| d.insert_temp(id, remove.rect));
                 }
-                if icon_button(
+                if source_controls::icon_button(
                     ui,
                     egui::include_image!("../../assets/icons/locate.svg"),
                     "Locate file",
+                    IMAGE_BUTTON_SIZE,
                     dark,
                 )
                 .clicked()
@@ -286,7 +278,7 @@ mod tests {
         project.path = Some(dir.path().join("Lake.ldtk"));
         app.set_project(project);
         let ctx = egui::Context::default();
-        theme::configure(&ctx);
+        locale::configure(&ctx, locale::Language::SimplifiedChinese);
         ctx.style_mut(|style| style.interaction.tooltip_delay = 0.);
         for path in [&first, &second, &short] {
             app.assets
@@ -321,8 +313,14 @@ mod tests {
         };
         frame(vec![]);
         let button = egui::pos2(8. + FIELD_WIDTH - 15., 24.);
+        frame(vec![egui::Event::PointerMoved(button)]);
+        frame(vec![]);
+        let hover = frame(vec![]);
+        let help = "使用已有图像";
+        assert!(hover.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Text(text) if text.galley.text() == help)));
         for pressed in [true, false] {
-            frame(vec![
+            let out = frame(vec![
                 egui::Event::PointerMoved(button),
                 egui::Event::PointerButton {
                     pos: button,
@@ -331,6 +329,12 @@ mod tests {
                     modifiers: egui::Modifiers::NONE,
                 },
             ]);
+            if !pressed {
+                assert!(out.platform_output.events.iter().any(|event| matches!(event,
+                    egui::output::OutputEvent::Clicked(info)
+                    if info.typ == egui::WidgetType::Button && info.label.as_deref() == Some(help)
+                )), "the recall button should announce the same action as its tooltip");
+            }
         }
         let out = frame(vec![]);
         for path in [&short, &first, &second] {

@@ -742,20 +742,17 @@ impl EditorApp {
                             self.value_tile_thumbnail(ui, atlas, &tile, true, false)
                         })
                         .inner;
-                    if !tile.is_null() {
-                        let image =
-                            egui::Image::new(egui::include_image!("../../assets/icons/clear.svg"))
-                                .fit_to_exact_size(Vec2::splat(18.));
-                        if source_controls::add_sized_button(
+                    if !tile.is_null()
+                        && source_controls::icon_button(
                             ui,
-                            egui::vec2(42., 35.),
-                            egui::Button::image(image).fill(theme::LIGHT),
+                            egui::include_image!("../../assets/icons/clear.svg"),
+                            "Clear default value",
+                            [42., 35.],
+                            theme::LIGHT,
                         )
-                        .action_tooltip(locale::tr(ui, "Clear default value"))
                         .clicked()
-                        {
-                            tile_default_edit = Some(Value::Null);
-                        }
+                    {
+                        tile_default_edit = Some(Value::Null);
                     }
                 }
             });

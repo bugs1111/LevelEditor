@@ -1,4 +1,4 @@
-use super::super::source_controls::edit_text;
+use super::super::source_controls::{edit_text, icon_button};
 use super::*;
 use crate::app::panels::IntGridRemoval;
 
@@ -49,27 +49,6 @@ fn move_value(values: &mut Vec<Value>, value: i64, group: i64, slot: usize) -> b
         values[from]["groupUid"] = json!(group);
     }
     old_group != group
-}
-
-fn icon_button(
-    ui: &mut egui::Ui,
-    icon: egui::ImageSource<'static>,
-    tip: &str,
-    size: Vec2,
-    fill: Color32,
-) -> egui::Response {
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding = egui::vec2(4., 4.);
-        source_controls::add_sized_button(
-            ui,
-            size,
-            egui::Button::image(egui::Image::new(icon).fit_to_exact_size(Vec2::splat(18.)))
-                .fill(fill)
-                .corner_radius(2.),
-        )
-        .action_tooltip(locale::tr(ui, tip))
-    })
-    .inner
 }
 
 fn drag_handle(ui: &mut egui::Ui) -> egui::Response {
