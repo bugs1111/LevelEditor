@@ -197,7 +197,7 @@
   "Stopped": "已停止",
   "Start failed": "启动失败",
   "Restart": "重启",
-  "Waiting for a saved project": "等待打开或保存工程",
+  "A local AI assistant can connect to Level Editor even on the home screen. It can read and edit the saved project on disk. Save new projects first.": "本机 AI 助手在首页就能连接编辑器。打开已保存的工程后，AI 可以读取和修改磁盘上的版本。新工程请先保存。",
   "Another editor is hosting MCP. Stop it there, then restart here.": "另一个编辑器窗口正在运行 MCP 服务。请先在那个窗口关闭服务，再回来点击重启。",
   "Accept local AI connections while Level Editor is open. Save AI changes before stopping the server.": "允许本机 AI 客户端在编辑器运行时连接。关闭服务会断开连接，请先让 AI 保存修改。",
   "Paste this configuration into your AI client once. It follows the project open in Level Editor.": "将配置粘贴到 AI 客户端，只需配置一次。客户端会连接编辑器当前打开的工程。",

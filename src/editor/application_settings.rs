@@ -341,7 +341,7 @@ impl EditorApp {
                         });
                     } else { ui.label(locale::tr(ui, "No log file in this session")); }
                 });
-                row(ui,"AI assistant (MCP)","mcp",right_width, |ui| self.mcp_settings(ui, &mut patch));
+                row(ui,"AI assistant (MCP)",(!MAC_APP_STORE).then_some("mcp"),right_width, |ui| self.mcp_settings(ui, &mut patch));
             });
         });
         if changed(&patch) {
@@ -458,8 +458,6 @@ impl EditorApp {
                 } else {
                     ui.colored_label(theme::ACCENT, error.to_string());
                 }
-            } else if enabled && self.project.as_ref().is_none_or(|p| p.path.is_none()) {
-                ui.label(locale::tr(ui, "Waiting for a saved project"));
             }
         });
     }
@@ -644,15 +642,17 @@ mod tests {
 
     #[cfg(not(all(target_os = "macos", feature = "mac-app-store")))]
     #[test]
-    fn mcp_settings_toggle_waits_for_a_project_and_restarts_the_service() {
+    fn mcp_settings_toggle_keeps_the_row_compact_and_restarts_the_service() {
         let (mut app, ctx) = setup();
         let dir = tempfile::tempdir().unwrap();
         let settings = dir.path().join("settings.json");
         app.settings.path = Some(settings.clone());
         let output = frame(&mut app, &ctx, vec![]);
+        let caption = label(&output, "AI assistant (MCP)");
         click(&mut app, &ctx, label(&output, "Enable MCP server"));
         let output = frame(&mut app, &ctx, vec![]);
-        label(&output, "Waiting for a saved project");
+        label(&output, "Running");
+        assert!((label(&output, "AI assistant (MCP)").y - caption.y).abs() < 1.);
         assert!(Settings::load_at(Some(settings.clone())).bool("mcpEnabled"));
 
         let mut project = Project::new();
@@ -1088,12 +1088,22 @@ mod tests {
     }
 
     #[test]
-    fn source_app_settings_help_describes_gpu_and_native_update_behavior() {
-        for (name, expected) in [
-            ("Try to use best GPU", "extra battery life"),
-            ("Auto update", "Installation still requires confirmation"),
+    fn source_app_settings_help_describes_gpu_updates_and_mcp() {
+        for (language, name, expected) in [
+            ("en", "Try to use best GPU", "extra battery life"),
+            (
+                "en",
+                "Auto update",
+                "Installation still requires confirmation",
+            ),
+            #[cfg(not(all(target_os = "macos", feature = "mac-app-store")))]
+            ("en", "AI assistant (MCP)", "saved project"),
+            #[cfg(not(all(target_os = "macos", feature = "mac-app-store")))]
+            ("zh-CN", "AI 助手（MCP）", "已保存的工程"),
         ] {
             let (mut app, ctx) = setup();
+            app.settings.value["language"] = json!(language);
+            frame(&mut app, &ctx, vec![]);
             ctx.style_mut(|style| {
                 style.interaction.tooltip_delay = 0.;
                 style.interaction.show_tooltips_only_when_still = false;
