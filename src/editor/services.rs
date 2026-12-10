@@ -373,6 +373,7 @@ impl EditorApp {
                     }
                     self.discard_unused_images(&saved.project);
                     self.project = Some(saved.project.into());
+                    self.sync_mcp_server();
                     self.animation_cache = None;
                     self.dirty = false;
                     self.history.clear_modified_levels();
@@ -788,6 +789,7 @@ impl EditorApp {
                     .and_then(|level| level["uid"].as_i64())
                     .unwrap_or(0);
                 self.settings.remember_project(path, uid, old.as_deref());
+                self.sync_mcp_server();
                 let extension = if use_ldtk { ".ldtk" } else { ".json" };
                 self.status = self.settings.language().format(
                     "Changed file extension to {extension}",

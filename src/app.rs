@@ -327,6 +327,7 @@ pub struct EditorApp {
     new_kind: String,
     new_grid: i32,
     settings: settings::Settings,
+    mcp_server: Option<std::io::Result<crate::mcp::EditorServer>>,
     clipboard: Option<Value>,
     selection: Option<[i32; 4]>,
     stamp: Option<Value>,
@@ -460,6 +461,7 @@ impl EditorApp {
             .map(|d| d.as_nanos() as u64)
             .unwrap_or(1);
         app.apply_initial_preferences(&cc.egui_ctx);
+        app.sync_mcp_server();
         let path = path.or_else(|| {
             app.settings
                 .bool("openLastProject")
@@ -572,6 +574,7 @@ impl EditorApp {
             new_kind: "IntGrid".into(),
             new_grid: 16,
             settings,
+            mcp_server: None,
             clipboard: None,
             selection: None,
             stamp: None,
@@ -753,6 +756,7 @@ impl EditorApp {
         self.camera_drag = None;
         self.space_fit_pending = false;
         self.project = Some(project.into());
+        self.sync_mcp_server();
         self.layer = self
             .visible_layer_indices(false)
             .first()
@@ -938,6 +942,7 @@ impl EditorApp {
                     self.finish_settings_dialog(ctx);
                 }
                 self.project = None;
+                self.sync_mcp_server();
                 self.animation_cache = None;
                 self.animation_started_at = None;
                 self.external_changes = None;
@@ -1777,6 +1782,7 @@ impl eframe::App for EditorApp {
         self.ui_commit_raw_input(ctx, input);
     }
     fn on_exit(&mut self) {
+        self.mcp_server = None;
         if let Some(cancel) = &self.command_cancel {
             let _ = cancel.send(());
         }

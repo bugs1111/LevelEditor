@@ -1,13 +1,18 @@
+#[path = "mcp/editor.rs"]
+mod editor;
+#[path = "mcp/project_tools.rs"]
 mod project_tools;
+#[path = "mcp/tools.rs"]
 mod tools;
 
+pub(crate) use editor::EditorServer;
 use project_tools::{Session, ToolPayload};
 use serde::Serialize;
 use serde_json::ser::{CompactFormatter, Formatter};
 use serde_json::{Map, Value, json};
 use std::io::{self, BufRead, BufWriter, Write};
-use std::path::PathBuf;
-use std::sync::LazyLock;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, OnceLock};
 
 const VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2024-11-05"];
 const RESPONSE_BUFFER_LIMIT: usize = 1024 * 1024;
@@ -113,17 +118,70 @@ fn write_json_as_text(writer: &mut impl Write, json: &[u8]) -> io::Result<()> {
     writer.write_all(b"\"")
 }
 
-pub fn run(path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn handle_cli() -> bool {
+    let mut args = std::env::args_os().skip(1);
+    let Some(mode) = args.next() else {
+        return false;
+    };
+    if mode != "--mcp" && mode != "--mcp-editor" {
+        return false;
+    }
+    let result = if crate::app::MAC_APP_STORE {
+        Err("MCP is unavailable in the Mac App Store build.".into())
+    } else if mode == "--mcp-editor" {
+        match args.next() {
+            None => editor::connect_stdio(crate::app::Settings::load().path.as_deref()),
+            Some(_) => Err("Usage: level-editor --mcp-editor".into()),
+        }
+    } else {
+        match (args.next(), args.next()) {
+            (Some(path), None) => serve(
+                ProjectSource::Standalone(Path::new(&path)),
+                io::stdin().lock(),
+                io::stdout().lock(),
+                || false,
+            ),
+            _ => Err("Usage: level-editor --mcp <project.ldtk>".into()),
+        }
+    };
+    if let Err(error) = result {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
+    true
+}
+
+fn open_session(path: &Path) -> Result<Session, Box<dyn std::error::Error>> {
     let path = path.canonicalize()?;
     if !path.is_file() {
         return Err(format!("Project is not a regular file: {}", path.display()).into());
     }
-    let mut session = Session::open(path)?;
+    Ok(Session::open(path)?)
+}
+
+enum ProjectSource<'a> {
+    Standalone(&'a Path),
+    Editor(&'a OnceLock<PathBuf>),
+}
+
+fn serve(
+    source: ProjectSource<'_>,
+    input: impl BufRead,
+    output: impl Write,
+    stopped: impl Fn() -> bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut session = match source {
+        ProjectSource::Standalone(path) => Some(open_session(path)?),
+        ProjectSource::Editor(_) => None,
+    };
     let mut version = None;
     let mut initialized = false;
-    let mut stdout = BufWriter::new(io::stdout().lock());
+    let mut stdout = BufWriter::new(output);
     let mut response_buffer = Vec::new();
-    for line in io::stdin().lock().split(b'\n') {
+    for line in input.split(b'\n') {
+        if stopped() {
+            break;
+        }
         let message = serde_json::from_slice::<Value>(&line?);
         let response = match &message {
             Ok(message) => {
@@ -139,6 +197,7 @@ pub fn run(path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
                                 &mut version,
                                 initialized,
                                 &mut session,
+                                &source,
                             )
                         } else {
                             if version.is_some()
@@ -168,7 +227,8 @@ fn request<'a>(
     params: Option<&Value>,
     version: &mut Option<&'static str>,
     initialized: bool,
-    session: &'a mut Session,
+    session: &'a mut Option<Session>,
+    source: &ProjectSource<'_>,
 ) -> Response<'a> {
     let empty = Map::new();
     let params = match params {
@@ -234,10 +294,20 @@ fn request<'a>(
             let Some(tool) = tools::Tool::named(name) else {
                 return error(id, -32602, &format!("Unknown tool: {name}"));
             };
-            match tool
-                .validate(args)
-                .and_then(|()| session.execute(name, args))
-            {
+            // Discovery and ping stay available even if the file is temporarily unavailable.
+            let result = tool.validate(args).and_then(|()| {
+                if session.is_none()
+                    && let ProjectSource::Editor(project) = source
+                    && let Some(path) = project.get()
+                {
+                    *session = Some(open_session(path).map_err(|error| error.to_string())?);
+                }
+                session
+                    .as_mut()
+                    .ok_or_else(|| "Open a saved project in Level Editor first.".to_owned())?
+                    .execute(name, args)
+            });
+            match result {
                 Err(message) => json!({
                     "isError":true,"content":[{"type":"text","text":message}]
                 }),

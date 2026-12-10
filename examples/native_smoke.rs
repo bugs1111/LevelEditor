@@ -5,6 +5,8 @@ mod app;
 mod assets;
 #[path = "../src/canvas.rs"]
 mod canvas;
+#[path = "../src/mcp.rs"]
+mod mcp;
 #[path = "../src/platform_files.rs"]
 mod platform_files;
 #[path = "../src/theme.rs"]
@@ -468,6 +470,9 @@ fn shortcut(raw: &str) -> egui::Key {
     }
 }
 fn main() -> eframe::Result {
+    if mcp::handle_cli() {
+        return Ok(());
+    }
     let _open_files: platform_files::OpenFilesGuard = platform_files::install();
     let path = std::env::args_os().nth(1).map(PathBuf::from);
     let home = path.is_none();

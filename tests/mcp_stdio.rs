@@ -26,9 +26,11 @@ impl Client {
     }
 
     fn start_with_binary(path: &Path, binary: &Path) -> Self {
-        let mut child = Command::new(binary)
-            .args(["--mcp"])
-            .arg(path)
+        Self::spawn(Command::new(binary).arg("--mcp").arg(path))
+    }
+
+    fn spawn(command: &mut Command) -> Self {
+        let mut child = command
             .env_remove("DISPLAY")
             .env_remove("WAYLAND_DISPLAY")
             .env_remove("WAYLAND_SOCKET")
@@ -140,6 +142,43 @@ fn sample_path(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("examples/original")
         .join(name)
+}
+
+#[test]
+fn editor_bridge_forwards_each_reply_before_the_next_request() {
+    #[cfg(unix)]
+    use std::os::unix::net::UnixListener;
+    #[cfg(windows)]
+    use uds_windows::UnixListener;
+
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("mcp")).unwrap();
+    let listener = UnixListener::bind(dir.path().join("mcp/editor.sock")).unwrap();
+    let mut client = Client::spawn(
+        Command::new(env!("CARGO_BIN_EXE_level-editor"))
+            .arg("--mcp-editor")
+            .env("LDTK_CONFIG_DIR", dir.path()),
+    );
+    let server = thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream);
+        for _ in 0..2 {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            reader.get_mut().write_all(line.as_bytes()).unwrap();
+        }
+    });
+    for id in 1..=2 {
+        let ping = json!({"jsonrpc":"2.0","method":"ping","id":id});
+        client.send(ping.clone());
+        assert_eq!(client.receive(), ping);
+    }
+    server.join().unwrap();
+    assert_eq!(
+        client.output.recv_timeout(TIMEOUT),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
+    client.close();
 }
 
 fn copy_external_project(directory: &Path) -> PathBuf {

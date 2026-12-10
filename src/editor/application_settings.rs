@@ -341,32 +341,14 @@ impl EditorApp {
                         });
                     } else { ui.label(locale::tr(ui, "No log file in this session")); }
                 });
-                row(ui,"AI assistant (MCP)","mcp",right_width, |ui| {
-                    if MAC_APP_STORE {
-                        ui.label(locale::tr(ui, "MCP is unavailable in the Mac App Store build."));
-                        return;
-                    }
-                    let project = self.project.as_ref().and_then(|p| p.path.as_deref()).and_then(Path::to_str);
-                    let executable = std::env::current_exe().ok();
-                    let command = executable.as_deref().and_then(Path::to_str);
-                    let response = source_controls::add_enabled_button(
-                        ui,
-                        project.is_some() && command.is_some(),
-                        egui::Button::new(locale::tr(ui, "Copy MCP configuration")),
-                    );
-                    if response.disabled_action_tooltip(locale::tr(ui, "Open a saved project to copy its MCP configuration.")).clicked()
-                        && let (Some(project), Some(command)) = (project, command)
-                    {
-                        let config = json!({"mcpServers":{(env!("CARGO_PKG_NAME")):{"command":command,"args":["--mcp",project]}}});
-                        ui.ctx().copy_text(serde_json::to_string_pretty(&config).expect("MCP configuration is JSON"));
-                        self.status = "MCP configuration copied.".into();
-                        self.status_error = false;
-                    }
-                });
+                row(ui,"AI assistant (MCP)","mcp",right_width, |ui| self.mcp_settings(ui, &mut patch));
             });
         });
         if changed(&patch) {
             apply_patch(&mut self.settings.value, &patch);
+            if patch.get("mcpEnabled").is_some() {
+                self.sync_mcp_server();
+            }
             if patch.get("language").is_some() {
                 locale::set(ui.ctx(), self.settings.language());
                 ui.ctx().request_repaint();
@@ -403,6 +385,99 @@ impl EditorApp {
             ui.ctx()
                 .data_mut(|data| data.insert_temp(session_id(), session));
         }
+    }
+
+    pub(in crate::app) fn sync_mcp_server(&mut self) {
+        if MAC_APP_STORE || !self.settings.bool("mcpEnabled") {
+            self.mcp_server = None;
+            return;
+        }
+        let project = self.project.as_ref().and_then(|p| p.path.as_deref());
+        if let Some(Ok(server)) = &self.mcp_server
+            && server.running()
+            && server.bind_project(project)
+        {
+            return;
+        }
+        self.mcp_server = None;
+        self.mcp_server = Some(crate::mcp::EditorServer::start(
+            self.settings.path.as_deref(),
+            project,
+        ));
+    }
+
+    fn mcp_settings(&mut self, ui: &mut egui::Ui, patch: &mut Value) {
+        if MAC_APP_STORE {
+            ui.label(locale::tr(
+                ui,
+                "MCP is unavailable in the Mac App Store build.",
+            ));
+            return;
+        }
+        let mut enabled = self.settings.bool("mcpEnabled");
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 5.;
+            ui.horizontal(|ui| {
+                if source_controls::checkbox(ui, &mut enabled, "Enable MCP server")
+                    .action_tooltip(locale::tr(ui, "Accept local AI connections while Level Editor is open. Save AI changes before stopping the server."))
+                    .changed()
+                {
+                    patch["mcpEnabled"] = json!(enabled);
+                }
+                let (status, color) = match &self.mcp_server {
+                    Some(Ok(server)) if server.running() => ("Running", theme::HELP_TEXT),
+                    None => ("Stopped", ui.visuals().text_color()),
+                    _ => ("Start failed", theme::ACCENT),
+                };
+                ui.colored_label(color, locale::tr(ui, status));
+            });
+            ui.horizontal_wrapped(|ui| {
+                if source_controls::button(ui, "Copy MCP configuration")
+                    .action_tooltip(locale::tr(ui, "Paste this configuration into your AI client once. It follows the project open in Level Editor."))
+                    .clicked()
+                {
+                    self.copy_mcp_configuration(ui.ctx());
+                }
+                if source_controls::add_enabled_button(ui, enabled, egui::Button::new(locale::tr(ui, "Restart")))
+                    .action_tooltip(locale::tr(ui, "Restart the local MCP server. Connected clients must reconnect. Save their changes first."))
+                    .disabled_action_tooltip(locale::tr(ui, "Enable the MCP server first."))
+                    .clicked()
+                {
+                    self.mcp_server = None;
+                    self.sync_mcp_server();
+                    if matches!(&self.mcp_server, Some(Ok(_))) {
+                        self.status = "MCP server restarted.".into();
+                        self.status_error = false;
+                        self.notify_quick(locale::tr(ui, "MCP server restarted.").into());
+                    }
+                }
+            });
+            if let Some(Err(error)) = &self.mcp_server {
+                if error.kind() == std::io::ErrorKind::WouldBlock {
+                    ui.label(locale::tr(ui, "Another editor is hosting MCP. Stop it there, then restart here."));
+                } else {
+                    ui.colored_label(theme::ACCENT, error.to_string());
+                }
+            } else if enabled && self.project.as_ref().is_none_or(|p| p.path.is_none()) {
+                ui.label(locale::tr(ui, "Waiting for a saved project"));
+            }
+        });
+    }
+
+    fn copy_mcp_configuration(&mut self, ctx: &egui::Context) {
+        let executable = std::env::current_exe().ok();
+        let Some(command) = executable.as_deref().and_then(Path::to_str) else {
+            self.status = "Cannot locate the Level Editor executable.".into();
+            self.status_error = true;
+            return;
+        };
+        let config = json!({"mcpServers":{(env!("CARGO_PKG_NAME")):{
+            "command":command, "args":["--mcp-editor"]
+        }}});
+        ctx.copy_text(serde_json::to_string_pretty(&config).expect("MCP configuration is JSON"));
+        self.status = "MCP configuration copied.".into();
+        self.status_error = false;
+        self.notify_quick(locale::tr_ctx(ctx, "MCP configuration copied.").into());
     }
 
     pub(in crate::app) fn finish_settings_dialog(&mut self, ctx: &egui::Context) {
@@ -536,14 +611,9 @@ mod tests {
 
     #[cfg(not(all(target_os = "macos", feature = "mac-app-store")))]
     #[test]
-    fn copied_mcp_configuration_uses_the_level_editor_server_name() {
+    fn copied_mcp_configuration_connects_to_the_editor_without_a_project_path() {
         let (mut app, ctx) = setup();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("Sample Project.ldtk");
-        let project = app.project.as_mut().unwrap();
-        std::fs::write(&path, project.json.to_string()).unwrap();
-        project.path = Some(path.clone());
-
+        app.project = None;
         let output = frame(&mut app, &ctx, vec![]);
         let pos = label(&output, "Copy MCP configuration");
         let button = |pressed| egui::Event::PointerButton {
@@ -567,9 +637,43 @@ mod tests {
             config,
             json!({"mcpServers":{"level-editor":{
                 "command":std::env::current_exe().unwrap().to_str().unwrap(),
-                "args":["--mcp",path.to_str().unwrap()]
+                "args":["--mcp-editor"]
             }}})
         );
+    }
+
+    #[cfg(not(all(target_os = "macos", feature = "mac-app-store")))]
+    #[test]
+    fn mcp_settings_toggle_waits_for_a_project_and_restarts_the_service() {
+        let (mut app, ctx) = setup();
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join("settings.json");
+        app.settings.path = Some(settings.clone());
+        let output = frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, label(&output, "Enable MCP server"));
+        let output = frame(&mut app, &ctx, vec![]);
+        label(&output, "Waiting for a saved project");
+        assert!(Settings::load_at(Some(settings.clone())).bool("mcpEnabled"));
+
+        let mut project = Project::new();
+        let path = dir.path().join("Sample Project.ldtk");
+        std::fs::write(&path, project.json.to_string()).unwrap();
+        project.path = Some(path);
+        app.set_project(project);
+        app.show_panel(Some(Panel::Settings));
+        for _ in 0..4 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        let output = frame(&mut app, &ctx, vec![]);
+        label(&output, "Running");
+        click(&mut app, &ctx, label(&output, "Restart"));
+        let output = frame(&mut app, &ctx, vec![]);
+        label(&output, "Running");
+        assert_eq!(app.status, "MCP server restarted.");
+        click(&mut app, &ctx, label(&output, "Enable MCP server"));
+        let output = frame(&mut app, &ctx, vec![]);
+        label(&output, "Stopped");
+        assert!(!Settings::load_at(Some(settings)).bool("mcpEnabled"));
     }
 
     #[test]
@@ -996,7 +1100,13 @@ mod tests {
             });
             let output = frame(&mut app, &ctx, vec![]);
             if MAC_APP_STORE && name == "Auto update" {
-                for hidden in ["Auto update", "Check for updates", "Copy MCP configuration"] {
+                for hidden in [
+                    "Auto update",
+                    "Check for updates",
+                    "Enable MCP server",
+                    "Copy MCP configuration",
+                    "Restart",
+                ] {
                     assert!(!output.shapes.iter().any(|shape| {
                         matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == hidden)
                     }));

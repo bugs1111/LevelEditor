@@ -1832,6 +1832,7 @@ dependencies = [
  "syntect",
  "tempfile",
  "ttf-parser",
+ "uds_windows",
  "ureq",
  "wgpu",
  "windows-sys 0.61.2",

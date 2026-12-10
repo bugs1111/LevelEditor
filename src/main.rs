@@ -17,21 +17,7 @@ const APP_ICON: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/macos-app-icon
 const APP_ICON: &[u8] = include_bytes!("../assets/LevelEditor.png");
 
 fn main() -> eframe::Result {
-    let mut args = std::env::args_os().skip(1);
-    let first = args.next();
-    if first.as_deref() == Some(std::ffi::OsStr::new("--mcp")) {
-        let result = if app::MAC_APP_STORE {
-            Err("MCP is unavailable in the Mac App Store build.".into())
-        } else {
-            match (args.next(), args.next()) {
-                (Some(path), None) => mcp::run(PathBuf::from(path)),
-                _ => Err("Usage: level-editor --mcp <project.ldtk>".into()),
-            }
-        };
-        if let Err(error) = result {
-            eprintln!("{error}");
-            std::process::exit(1);
-        }
+    if mcp::handle_cli() {
         return Ok(());
     }
     if !app::MAC_APP_STORE
@@ -44,7 +30,7 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     let _open_files: platform_files::OpenFilesGuard = platform_files::install();
-    let path = first.map(PathBuf::from);
+    let path = std::env::args_os().nth(1).map(PathBuf::from);
     let settings = app::Settings::load();
     let window_placement = settings.window_placement();
     let options = eframe::NativeOptions {

@@ -91,24 +91,30 @@ scripts/package-macos
 
 ## 让 AI 助手编辑关卡（MCP）
 
-打开已保存的工程后，按 F12，在「高级选项 → AI 助手（MCP）」复制客户端配置。
+在「应用设置（F12）→ 高级选项 → AI 助手（MCP）」勾选「启用 MCP 服务」，点击「复制 MCP 配置」并粘贴到 AI 客户端。在首页也能复制，所有工程共用同一份配置。
 
-用 `level-editor` 可执行文件启动 MCP。每个会话绑定一个本地 `.ldtk` 项目，通过标准输入输出通信，无需启动桌面窗口。
+托管模式下，客户端通过 `level-editor --mcp-editor` 连接本机编辑器。服务可以在首页启动并列出工具。打开或首次保存工程后，AI 就能读取当前工程的磁盘版本。切换或关闭工程、另存为新路径、重启或关闭服务都会断开已绑定的会话，请提前让 AI 保存修改。客户端重新连接时会使用当前工程。退出编辑器会停止托管服务。
 
-在 Codex 中注册，替换为可执行文件和项目的实际绝对路径。
+在 Codex 中注册托管模式时，将可执行文件替换为实际绝对路径。
+
+```sh
+codex mcp add level-editor -- "/path/to/level-editor" --mcp-editor
+```
+
+也可独立启动 MCP，固定使用一个本地 `.ldtk` 工程。独立进程由客户端管理，支持在编辑器关闭时工作。
 
 ```sh
 codex mcp add level-editor -- "/path/to/level-editor" --mcp "/path/to/My Game/world.ldtk"
 ```
 
-macOS 应用包中的可执行文件是 `/Applications/Level Editor.app/Contents/MacOS/level-editor`，Windows 使用发布包里的 `level-editor.exe`。其他 MCP 客户端可使用以下 stdio 配置。
+macOS 应用包中的可执行文件是 `/Applications/Level Editor.app/Contents/MacOS/level-editor`，Windows 使用发布包里的 `level-editor.exe`。其他 MCP 客户端可使用以下托管模式的 stdio 配置。
 
 ```json
 {
   "mcpServers": {
     "level-editor": {
       "command": "/path/to/level-editor",
-      "args": ["--mcp", "/path/to/My Game/world.ldtk"]
+      "args": ["--mcp-editor"]
     }
   }
 }
@@ -121,7 +127,7 @@ macOS 应用包中的可执行文件是 `/Applications/Level Editor.app/Contents
    读取局部 IntGrid 可用 `get_int_grid_region`。传入 `level_iid`、`layer_iid`、从 0 开始的网格坐标 `x` 和 `y`，以及以格为单位的 `width` 和 `height`。每次最多读取 4096 格，`values` 从左到右、从上到下排列，包含会话内尚未保存的修改。
    同一 IntGrid 图层可调用 `paint_int_grid_cells`，传入 `level_iid`、`layer_iid` 和 `cells`（每项含 `x`、`y`、`value`）。重复坐标以最后一个值为准，任何无效格子都会使整批失败。`changed_cells` 返回实际改变的格子数。
    手工瓦片图层可调用 `paint_tile_cells` 或 `erase_tile_cells`，同样传入两个 IID 和 `cells`。绘制项含 `x`、`y`、`tile_id`、`src_x`、`src_y` 和可选的 `flips`（默认 `0`）。绘制按输入顺序覆盖，擦除项只需 `x`、`y`，会移除该格的所有叠放瓦片。任何无效项都会使整批失败。
-3. 修改先保存在 MCP 进程内存中，调用 `save_project` 才会写入工程和外部关卡文件。保存前如果发现磁盘文件已更改，会保留会话中的修改并返回冲突。用 `reload_project` 读取磁盘版本，有未保存修改时必须显式传入 `discard_changes: true` 才会丢弃。退出会话会丢弃未保存修改。
+3. 修改先保存在 MCP 会话内存中，调用 `save_project` 才会写入工程和外部关卡文件。保存前如果发现磁盘文件已更改，会保留会话中的修改并返回冲突。用 `reload_project` 读取磁盘版本，有未保存修改时必须显式传入 `discard_changes: true` 才会丢弃。退出会话会丢弃未保存修改。
    如果保存返回 `reload_required: true`，文件已经写入。可用 `project_info` 查询状态，调用 `reload_project` 成功后即可继续读取和编辑关卡。
 4. 如果桌面编辑器同时打开了该工程，MCP 保存后可在外部修改提示中选择「从磁盘重新加载」查看结果。有未保存的桌面编辑时，编辑器会先询问是否保存。
 
